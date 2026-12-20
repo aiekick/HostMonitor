@@ -1,0 +1,105 @@
+import * as vscode from 'vscode';
+import { HistoryPoint, pushHistory, toHistoryPoint } from '../core/history';
+import { HostInfo, MetricsSample, ProcessSample, SystemReader } from '../core/model';
+import { diskOptions, pageSettings, statusItems } from './settings';
+
+/** Pace when only the status bar reads the values. */
+const BACKGROUND_INTERVAL_MS = 5000;
+
+export interface MonitorSample {
+    metrics: MetricsSample;
+    /** null when no page shows them. */
+    processes: ProcessSample[] | null;
+}
+
+/**
+ * Reads the machine at the pace someone looks at it: the refresh interval
+ * for a visible page, slower for the status bar alone, not at all otherwise.
+ */
+export class Monitor implements vscode.Disposable {
+    public readonly history: HistoryPoint[] = [];
+    private readonly sampled = new vscode.EventEmitter<MonitorSample>();
+    public readonly onDidSample = this.sampled.event;
+    private hostInfo: Promise<HostInfo> | null = null;
+    private watched = false;
+    private timer: NodeJS.Timeout | undefined;
+    private reading = false;
+    private disposed = false;
+    private lastError = '';
+
+    public constructor(
+        private readonly reader: SystemReader,
+        private readonly log: (aMessage: string) => void
+    ) {}
+
+    public info(): Promise<HostInfo> {
+        return this.hostInfo ??= this.reader.info();
+    }
+
+    /** A visible page shows everything, processes included. */
+    public setWatched(aWatched: boolean): void {
+        if (aWatched !== this.watched) {
+            this.watched = aWatched;
+            this.restart();
+        }
+    }
+
+    /** Reads now, then at the pace of the current settings. */
+    public restart(): void {
+        clearTimeout(this.timer);
+        this.timer = undefined;
+        if (!this.reading) {
+            void this.tick();
+        }
+    }
+
+    public dispose(): void {
+        this.disposed = true;
+        clearTimeout(this.timer);
+        this.sampled.dispose();
+    }
+
+    private interval(): number | null {
+        if (this.watched) {
+            return pageSettings().refreshInterval * 1000;
+        }
+        return statusItems().length > 0 ? Math.max(BACKGROUND_INTERVAL_MS, pageSettings().refreshInterval * 1000) : null;
+    }
+
+    private async tick(): Promise<void> {
+        if (this.disposed || this.interval() === null) {
+            return;
+        }
+        // One reading at a time: on a machine too busy to answer, they must not pile up
+        this.reading = true;
+        const startedAt = performance.now();
+        const watched = this.watched;
+        try {
+            const [metrics, processes] = await Promise.all([
+                this.reader.metrics(diskOptions()),
+                watched ? this.reader.processes() : null
+            ]);
+            if (!this.disposed) {
+                pushHistory(this.history, toHistoryPoint(metrics));
+                this.sampled.fire({ metrics: metrics, processes: processes });
+            }
+        } catch (aError) {
+            this.report(aError instanceof Error ? aError.stack ?? aError.message : String(aError));
+        }
+        this.reading = false;
+        const interval = this.interval();
+        if (!this.disposed && interval !== null) {
+            // Opened during a reading without the processes: read again at once
+            const wait = this.watched && !watched ? 0 : Math.max(50, interval - (performance.now() - startedAt));
+            this.timer = setTimeout(() => void this.tick(), wait);
+        }
+    }
+
+    /** The same error at each refresh is written once. */
+    private report(aMessage: string): void {
+        if (aMessage !== this.lastError) {
+            this.lastError = aMessage;
+            this.log(aMessage);
+        }
+    }
+}

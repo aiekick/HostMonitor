@@ -1,0 +1,71 @@
+import * as vscode from 'vscode';
+import { ProcessInfo } from './core/model';
+import { Monitor } from './host/monitor';
+import { MonitorPanel } from './host/panel';
+import { signalProcess } from './host/processActions';
+import { StatusBar } from './host/statusBar';
+import { LinuxReader } from './linux/reader';
+
+export function activate(aContext: vscode.ExtensionContext): void {
+    aContext.subscriptions.push(
+        vscode.commands.registerCommand('hmon.openSettings', () =>
+            vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${aContext.extension.id}`))
+    );
+    if (process.platform !== 'linux') {
+        aContext.subscriptions.push(vscode.commands.registerCommand('hmon.open', () => {
+            void vscode.window.showInformationMessage(
+                'Host Monitor reads Linux machines only for now. Open a window on a Linux machine (Remote-SSH, WSL, container) and install it there.');
+        }));
+        return;
+    }
+
+    const output = vscode.window.createOutputChannel('Host Monitor', { log: true });
+    const logged = new Set<string>();
+    const log = (aMessage: string): void => {
+        // The readings run every second: each problem is written once
+        if (!logged.has(aMessage)) {
+            logged.add(aMessage);
+            output.error(aMessage);
+        }
+    };
+    const monitor = new Monitor(new LinuxReader(undefined, log), log);
+    const panel = new MonitorPanel(aContext, monitor);
+    const statusBar = new StatusBar(monitor);
+
+    /** The menu of a process gives the values of its row (data-vscode-context). */
+    const onProcess = (aCommand: string, aAction: (aInfo: ProcessInfo) => unknown): vscode.Disposable =>
+        vscode.commands.registerCommand(aCommand, (aRow?: { pid?: unknown; start?: unknown }) => {
+            const info = typeof aRow?.pid === 'number' ? panel.process(aRow.pid) : undefined;
+            if (info && info.start === aRow?.start) {
+                return aAction(info);
+            }
+            return vscode.window.showInformationMessage('This process has already ended.');
+        });
+
+    aContext.subscriptions.push(
+        output,
+        monitor,
+        panel,
+        statusBar,
+        vscode.commands.registerCommand('hmon.open', () => panel.open()),
+        onProcess('hmon.process.terminate', aInfo => signalProcess(aInfo, 'SIGTERM')),
+        onProcess('hmon.process.kill', aInfo => signalProcess(aInfo, 'SIGKILL')),
+        onProcess('hmon.process.copyCommand', aInfo => vscode.env.clipboard.writeText(aInfo.command || aInfo.name)),
+        onProcess('hmon.process.copyPid', aInfo => vscode.env.clipboard.writeText(String(aInfo.pid))),
+        vscode.window.registerWebviewPanelSerializer(MonitorPanel.viewType, {
+            deserializeWebviewPanel: async aPanel => panel.attach(aPanel)
+        }),
+        vscode.workspace.onDidChangeConfiguration(aEvent => {
+            if (aEvent.affectsConfiguration('hmon')) {
+                statusBar.recreate();
+                panel.settingsChanged();
+                monitor.restart();
+            }
+        })
+    );
+    monitor.restart();
+}
+
+export function deactivate(): void {
+    // Everything is disposed through the subscriptions.
+}

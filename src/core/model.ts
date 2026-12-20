@@ -1,0 +1,121 @@
+// What a system reader gives, whatever the OS. Sizes are bytes, rates are
+// bytes per second, usages are percentages (0..100 for the whole machine).
+
+export interface HostInfo {
+    hostname: string;
+    os: string;
+    kernel: string;
+    cpuModel: string;
+    cores: number;
+}
+
+export interface CoreSample {
+    id: number;
+    usage: number;
+    mhz: number | null;
+    temperature: number | null;
+}
+
+export interface CpuSample {
+    usage: number;
+    user: number;
+    system: number;
+    iowait: number;
+    steal: number;
+    mhz: number | null;
+    temperature: number | null;
+    load: [number, number, number];
+    cores: CoreSample[];
+}
+
+export interface MemorySample {
+    total: number;
+    used: number;
+    cache: number;
+    free: number;
+    available: number;
+    swapTotal: number;
+    swapUsed: number;
+}
+
+export interface InterfaceSample {
+    name: string;
+    rx: number;
+    tx: number;
+}
+
+export interface NetworkSample {
+    rx: number;
+    tx: number;
+    interfaces: InterfaceSample[];
+}
+
+export interface MountSample {
+    path: string;
+    source: string;
+    fsType: string;
+    total: number;
+    used: number;
+    /** What an ordinary user can still write. */
+    available: number;
+    /** null: no counter for this file system. */
+    read: number | null;
+    write: number | null;
+}
+
+export interface DiskSample {
+    read: number;
+    write: number;
+    mounts: MountSample[];
+}
+
+/** A part that could not be read is null: the others still show. */
+export interface MetricsSample {
+    /** Clock of the monitored machine, in ms. */
+    time: number;
+    uptime: number | null;
+    cpu: CpuSample | null;
+    memory: MemorySample | null;
+    network: NetworkSample | null;
+    disk: DiskSample | null;
+}
+
+/** What rarely changes in a process: sent to the page only when new or changed. */
+export interface ProcessInfo {
+    pid: number;
+    /** Start time in clock ticks: with the pid, identifies the process. */
+    start: number;
+    ppid: number;
+    user: string;
+    name: string;
+    command: string;
+    kernel: boolean;
+}
+
+export interface ProcessUsage {
+    pid: number;
+    /** 100 is one core. */
+    cpu: number;
+    rss: number;
+    threads: number;
+    state: string;
+    /** CPU time used since the start, in seconds. */
+    cpuTime: number;
+}
+
+export interface ProcessSample {
+    info: ProcessInfo;
+    usage: ProcessUsage;
+}
+
+export interface DiskOptions {
+    showVirtual: boolean;
+    showNetwork: boolean;
+}
+
+/** One implementation per OS; nothing else knows where the numbers come from. */
+export interface SystemReader {
+    info(): Promise<HostInfo>;
+    metrics(aDisks: DiskOptions): Promise<MetricsSample>;
+    processes(): Promise<ProcessSample[]>;
+}

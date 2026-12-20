@@ -1,0 +1,127 @@
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { after, test } from 'node:test';
+import { LinuxReader, Roots } from '../src/linux/reader';
+
+const DISKS = { showVirtual: false, showNetwork: false };
+const folders: string[] = [];
+after(() => folders.forEach(aFolder => fs.rmSync(aFolder, { recursive: true, force: true })));
+
+/** A small machine made of files: two hyper-threaded cores, a bridge over an ethernet card, one disk. */
+class FakeMachine {
+    public readonly roots: Roots;
+
+    public constructor() {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hmon-test-'));
+        folders.push(root);
+        this.roots = { proc: path.join(root, 'proc'), sys: path.join(root, 'sys'), etc: path.join(root, 'etc') };
+        this.write('proc/cpuinfo', 'processor\t: 0\nmodel name\t: Test CPU\ncpu MHz\t\t: 1000\ncore id\t\t: 0\n\nprocessor\t: 1\ncpu MHz\t\t: 2000\ncore id\t\t: 1\n');
+        this.write('proc/loadavg', '0.50 0.40 0.30 1/100 1234\n');
+        this.write('proc/uptime', '1000.50 1.0\n');
+        this.write('proc/meminfo', 'MemTotal: 1000 kB\nMemFree: 200 kB\nMemAvailable: 500 kB\nBuffers: 50 kB\nCached: 300 kB\nShmem: 100 kB\nSReclaimable: 50 kB\nSwapTotal: 100 kB\nSwapFree: 60 kB\n');
+        this.write('proc/self/mountinfo', `22 1 8:2 / ${root} rw - ext4 /dev/sda2 rw\n`);
+        this.write('sys/class/net/eth0/device/x', '');
+        this.write('sys/class/hwmon/hwmon0/name', 'acpitz\n');
+        this.write('sys/class/hwmon/hwmon0/temp1_input', '99000\n');
+        this.write('sys/class/hwmon/hwmon1/name', 'coretemp\n');
+        this.write('sys/class/hwmon/hwmon1/temp1_input', '50000\n');
+        this.write('sys/class/hwmon/hwmon1/temp1_label', 'Package id 0\n');
+        this.write('sys/class/hwmon/hwmon1/temp2_input', '41000\n');
+        this.write('sys/class/hwmon/hwmon1/temp2_label', 'Core 0\n');
+        this.write('etc/passwd', 'me:x:1000:1000::/:/bin/sh\n');
+        this.write('etc/os-release', 'PRETTY_NAME="Test OS"\n');
+        this.counters(0);
+    }
+
+    public write(aName: string, aText: string): void {
+        const file = path.join(path.dirname(this.roots.proc), aName);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, aText);
+    }
+
+    public counters(aStep: number): void {
+        this.write('proc/stat', `cpu ${50 * aStep} 0 0 ${150 * aStep} 0 0 0 0\ncpu0 ${50 * aStep} 0 0 ${50 * aStep} 0 0 0 0\ncpu1 0 0 0 ${100 * aStep} 0 0 0 0\n`);
+        const bytes = 1_000_000 * aStep;
+        this.write('proc/net/dev', `lo: ${bytes} 0 0 0 0 0 0 0 ${bytes} 0\neth0: ${1 + bytes} 0 0 0 0 0 0 0 ${2 * bytes} 0\nbr0: ${1 + bytes} 0 0 0 0 0 0 0 ${2 * bytes} 0\n`);
+        this.write('proc/diskstats', `8 0 sda 1 0 ${9000 * aStep} 0 1 0 0 0 0 0 0\n8 2 sda2 1 0 ${1000 * aStep} 0 1 0 0 0 0 0 0\n`);
+    }
+
+    public process(aPid: number, aTicks: number, aStart = 5): void {
+        this.write(`proc/${aPid}/stat`, `${aPid} (tool) S 1 1 1 0 -1 0 0 0 0 0 ${aTicks} 0 0 0 20 0 3 0 ${aStart} 1000 10 0 0`);
+        this.write(`proc/${aPid}/status`, 'Name:\ttool\nUid:\t1000\t1000\t1000\t1000\n');
+        this.write(`proc/${aPid}/cmdline`, '/usr/bin/tool\0--fast\0');
+    }
+}
+
+test('a whole machine, from its files', async () => {
+    const machine = new FakeMachine();
+    const reader = new LinuxReader(machine.roots);
+    await reader.metrics(DISKS);
+    machine.counters(1);
+    const { cpu, memory, network, disk, uptime } = await reader.metrics(DISKS);
+    assert.equal(uptime, 1000.5);
+    assert.ok(cpu && memory && network && disk);
+    assert.equal(cpu.usage, 25);
+    assert.deepEqual(cpu.load, [0.5, 0.4, 0.3]);
+    assert.equal(cpu.temperature, 50);
+    assert.deepEqual(cpu.cores, [
+        { id: 0, usage: 50, mhz: 1000, temperature: 41 }, { id: 1, usage: 0, mhz: 2000, temperature: null }
+    ]);
+    const kb = 1024;
+    assert.deepEqual(memory, {
+        total: 1000 * kb, used: 500 * kb, cache: 300 * kb, free: 200 * kb, available: 500 * kb, swapTotal: 100 * kb, swapUsed: 40 * kb
+    });
+    // The bridge passes through eth0: listed, not added
+    assert.deepEqual(network.interfaces.map(aInterface => aInterface.name), ['eth0', 'br0']);
+    assert.equal(network.rx, network.interfaces[0].rx);
+    assert.ok(network.rx > 0 && Math.abs(network.tx / network.rx - 2) < 1e-6);
+    // The partition, not the whole disk on top of it
+    assert.equal(disk.mounts.length, 1);
+    assert.ok(disk.read > 0);
+    assert.equal(disk.read, disk.mounts[0].read);
+});
+
+test('a missing file leaves out its part only', async () => {
+    const machine = new FakeMachine();
+    fs.rmSync(path.join(machine.roots.proc, 'meminfo'));
+    const metrics = await new LinuxReader(machine.roots).metrics(DISKS);
+    assert.equal(metrics.memory, null);
+    assert.ok(metrics.cpu);
+});
+
+test('processes: usage, user, command, and a pid used again', async () => {
+    const machine = new FakeMachine();
+    machine.process(100, 1000);
+    const reader = new LinuxReader(machine.roots);
+    const [first] = await reader.processes();
+    assert.deepEqual(first.info, {
+        pid: 100, start: 5, ppid: 1, user: 'me', name: 'tool', command: '/usr/bin/tool --fast', kernel: false
+    });
+    assert.deepEqual([first.usage.cpu, first.usage.threads, first.usage.cpuTime], [0, 3, 10]);
+    machine.process(100, 1010);
+    const [busy] = await reader.processes();
+    assert.ok(busy.usage.cpu > 0);
+    // Another process took the pid: its past is not that of the first
+    machine.process(100, 5000, 99);
+    const [other] = await reader.processes();
+    assert.equal(other.usage.cpu, 0);
+    assert.equal(other.info.start, 99);
+    fs.rmSync(path.join(machine.roots.proc, '100'), { recursive: true });
+    assert.deepEqual(await reader.processes(), []);
+});
+
+test('this machine', { skip: process.platform !== 'linux' }, async () => {
+    const reader = new LinuxReader();
+    const [info, metrics, processes] = await Promise.all([reader.info(), reader.metrics(DISKS), reader.processes()]);
+    assert.ok(info.hostname !== '' && info.cores > 0);
+    assert.ok(metrics.cpu && metrics.cpu.usage >= 0 && metrics.cpu.usage <= 100);
+    assert.ok(metrics.memory);
+    const { used, cache, free, total } = metrics.memory;
+    assert.ok(Math.abs(used + cache + free - total) < 1);
+    const self = processes.find(aProcess => aProcess.info.pid === process.pid);
+    assert.ok(self && self.info.command !== '' && self.info.user !== '');
+    // Same size as Node reads itself, within a margin: it changes meanwhile
+    assert.ok(Math.abs(self.usage.rss / process.memoryUsage.rss() - 1) < 0.3);
+});

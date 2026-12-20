@@ -1,0 +1,201 @@
+{
+    "name": "hmon",
+    "displayName": "Host Monitor",
+    "description": "A good-looking htop in an editor tab: CPU, memory, network, disks and processes of the Linux machine VS Code works on, local or remote.",
+    "version": "0.0.1",
+    "publisher": "aiekick",
+    "icon": "medias/icon.png",
+    "galleryBanner": {
+        "color": "#1e1e28",
+        "theme": "dark"
+    },
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/aiekick/HostMonitor"
+    },
+    "keywords": [
+        "system monitor",
+        "htop",
+        "process",
+        "cpu",
+        "linux"
+    ],
+    "engines": {
+        "vscode": "^1.90.0"
+    },
+    "categories": [
+        "Other"
+    ],
+    "extensionKind": [
+        "workspace"
+    ],
+    "activationEvents": [
+        "onStartupFinished",
+        "onWebviewPanel:hmon.monitor"
+    ],
+    "main": "./out/extension.js",
+    "contributes": {
+        "commands": [
+            {
+                "command": "hmon.open",
+                "title": "Open",
+                "category": "Host Monitor",
+                "icon": "$(pulse)"
+            },
+            {
+                "command": "hmon.openSettings",
+                "title": "Settings",
+                "category": "Host Monitor",
+                "icon": "$(gear)"
+            },
+            {
+                "command": "hmon.process.terminate",
+                "title": "Terminate (SIGTERM)…"
+            },
+            {
+                "command": "hmon.process.kill",
+                "title": "Kill (SIGKILL)…"
+            },
+            {
+                "command": "hmon.process.copyCommand",
+                "title": "Copy Command Line"
+            },
+            {
+                "command": "hmon.process.copyPid",
+                "title": "Copy PID"
+            }
+        ],
+        "menus": {
+            "commandPalette": [
+                {
+                    "command": "hmon.process.terminate",
+                    "when": "false"
+                },
+                {
+                    "command": "hmon.process.kill",
+                    "when": "false"
+                },
+                {
+                    "command": "hmon.process.copyCommand",
+                    "when": "false"
+                },
+                {
+                    "command": "hmon.process.copyPid",
+                    "when": "false"
+                }
+            ],
+            "editor/title": [
+                {
+                    "command": "hmon.openSettings",
+                    "when": "activeWebviewPanelId == 'hmon.monitor'",
+                    "group": "navigation"
+                }
+            ],
+            "webview/context": [
+                {
+                    "command": "hmon.process.terminate",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'process'",
+                    "group": "1_signal@1"
+                },
+                {
+                    "command": "hmon.process.kill",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'process'",
+                    "group": "1_signal@2"
+                },
+                {
+                    "command": "hmon.process.copyCommand",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'process'",
+                    "group": "2_copy@1"
+                },
+                {
+                    "command": "hmon.process.copyPid",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'process'",
+                    "group": "2_copy@2"
+                }
+            ]
+        },
+        "configuration": {
+            "title": "Host Monitor",
+            "properties": {
+                "hmon.refreshInterval": {
+                    "type": "number",
+                    "default": 1,
+                    "minimum": 0.5,
+                    "maximum": 60,
+                    "order": 1,
+                    "description": "Seconds between two refreshes of the open monitor. When it is hidden, only the status bar is refreshed, every 5 seconds at most."
+                },
+                "hmon.chartDuration": {
+                    "type": "number",
+                    "enum": [60, 120, 300, 600],
+                    "enumItemLabels": ["1 minute", "2 minutes", "5 minutes", "10 minutes"],
+                    "default": 120,
+                    "order": 2,
+                    "description": "Time span of the charts, in seconds."
+                },
+                "hmon.animations": {
+                    "type": "boolean",
+                    "default": true,
+                    "order": 3,
+                    "description": "Scroll the charts smoothly between two refreshes."
+                },
+                "hmon.processes.cpuMode": {
+                    "type": "string",
+                    "enum": ["core", "machine"],
+                    "enumDescriptions": [
+                        "100% is one core: a process busy on 4 cores shows 400%.",
+                        "100% is the whole machine, all cores together."
+                    ],
+                    "default": "core",
+                    "order": 4,
+                    "description": "What 100% of CPU means for a process."
+                },
+                "hmon.disks.showVirtual": {
+                    "type": "boolean",
+                    "default": false,
+                    "order": 5,
+                    "description": "Also list the virtual file systems (tmpfs, squashfs...)."
+                },
+                "hmon.disks.showNetwork": {
+                    "type": "boolean",
+                    "default": false,
+                    "order": 6,
+                    "description": "Also list the network file systems (nfs, cifs, sshfs...). An unreachable server can slow the monitor down."
+                },
+                "hmon.statusBar.items": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["cpu", "memory", "temperature", "load", "network", "disk"]
+                    },
+                    "uniqueItems": true,
+                    "default": ["cpu", "memory"],
+                    "order": 7,
+                    "description": "What the status bar shows, in this order. Empty: nothing."
+                },
+                "hmon.statusBar.alignment": {
+                    "type": "string",
+                    "enum": ["left", "right"],
+                    "default": "right",
+                    "order": 8,
+                    "description": "Side of the status bar."
+                }
+            }
+        }
+    },
+    "scripts": {
+        "check": "tsc --noEmit -p ./ && tsc --noEmit -p ./tsconfig.core.json",
+        "test": "node ./scripts/clean.js && tsc -p ./tsconfig.tests.json && node --test \"out-tests/tests/**/*.test.js\"",
+        "compile": "node ./scripts/clean.js && tsc --noEmit -p ./ && node ./scripts/esbuild.js",
+        "package": "node ./scripts/clean.js && node ./scripts/esbuild.js --production && node ./scripts/package.js",
+        "watch": "node ./scripts/esbuild.js --watch",
+        "icon": "node ./scripts/genIcon.js"
+    },
+    "devDependencies": {
+        "@types/node": "^20.0.0",
+        "@types/vscode": "~1.90.0",
+        "esbuild": "^0.28.1",
+        "typescript": "^5.9.3"
+    }
+}

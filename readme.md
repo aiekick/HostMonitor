@@ -1,0 +1,62 @@
+# Host Monitor
+
+htop in an editor tab, with a real interface: the CPU, the memory, the network, the disks and the processes of the machine VS Code works on. In a remote window (Remote-SSH, WSL, container), that is the remote machine.
+
+Linux only for now.
+
+## Open it
+
+Run **Host Monitor: Open**, or click the CPU and memory figures in the status bar.
+
+## The charts
+
+- **CPU**: usage, shares (user, system, iowait, and steal on a virtual machine that loses time), load average, frequency, temperature, and one small chart per core.
+- **Memory**: used, cache and free, and the swap. As in htop, the cache is not counted as used.
+- **Network**: received and sent, in total and per interface. Bridges, tunnels and containers are listed but not added to the total: their traffic already passes through a physical interface.
+- **Disks**: read and written, and the space used by each file system. Virtual and network file systems are hidden by default.
+
+Point at a chart to read a value and its time. The bars turn orange from 80%, red from 92%. The colors are those of your theme.
+
+At the top: the time span of the charts, the refresh interval, and **Pause**, which freezes the whole page to read it at ease.
+
+## The processes
+
+- Click a column title to sort; click again to reverse.
+- **List** or **Tree** (each process under its parent, branches can be folded).
+- The filter looks in the name, the command line, the user and the PID. Several words must all match. In a tree, the parents of the matching processes stay visible, dimmed.
+- **Per core**: 100% is one core, so a process busy on 4 cores shows 400%. **Whole machine**: 100% is all the cores together.
+- **Right click**: Terminate (SIGTERM), Kill (SIGKILL), Copy Command Line, Copy PID. The list holds still while the menu is open.
+- **Keyboard**: arrows, Page Up/Down, Home and End to move, left and right to fold a branch, Delete to terminate.
+
+Ending a process is always confirmed first, with a warning when this VS Code session runs under it. You can only end the processes your user is allowed to.
+
+## Settings
+
+| Setting | Default | |
+| --- | --- | --- |
+| `hmon.refreshInterval` | `1` | Seconds between two refreshes (0.5 to 60) |
+| `hmon.chartDuration` | `120` | Time span of the charts, in seconds: 60, 120, 300 or 600 |
+| `hmon.animations` | `true` | Scroll the charts smoothly |
+| `hmon.processes.cpuMode` | `core` | `core` or `machine`: what 100% means for a process |
+| `hmon.disks.showVirtual` | `false` | List the virtual file systems (tmpfs, squashfs...) |
+| `hmon.disks.showNetwork` | `false` | List the network file systems (nfs, cifs, sshfs...) |
+| `hmon.statusBar.items` | `["cpu", "memory"]` | Any of `cpu`, `memory`, `temperature`, `load`, `network`, `disk`, in your order. Empty: nothing |
+| `hmon.statusBar.alignment` | `right` | `left` or `right` |
+
+## What it costs
+
+Host Monitor reads `/proc` and `/sys` itself and starts no process. While the tab is hidden or paused, only the status bar is refreshed, every 5 seconds; with an empty status bar, nothing is read at all. Nothing leaves your machine.
+
+## Limits
+
+- In a container, the figures are those the container is given. Docker shows the CPU and the memory of the whole host, without the limits of the container. Temperatures are always those of the host.
+- The temperature needs a sensor the kernel knows (`coretemp`, `k10temp`...); most virtual machines have none.
+- A user who is not in `/etc/passwd` (LDAP...) shows as a number.
+- No GPU.
+
+## Development
+
+- `npm run compile`, `npm run watch`.
+- `npm run check`: types. `npm test`: tests.
+- `npm run package`: builds the `.vsix`.
+- `src/core` knows nothing of the OS nor of VS Code. A new OS is a new `SystemReader` (`src/core/model.ts`), next to `src/linux`.
