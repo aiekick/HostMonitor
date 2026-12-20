@@ -2,7 +2,13 @@
 
 htop in an editor tab, with a real interface: the CPU, the memory, the network, the disks and the processes of the machine VS Code works on. In a remote window (Remote-SSH, WSL, container), that is the remote machine.
 
-Linux only for now.
+![VS Code](https://img.shields.io/badge/VS%20Code-^1.90.0-blue)
+![Platform](https://img.shields.io/badge/platform-Linux-orange)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+![The monitor: CPU, memory, network, disks and processes](docs/demo_monitor.png)
+
+It monitors **Linux** machines only for now. From Windows or macOS, open a remote window on a Linux machine and install it there.
 
 ## Open it
 
@@ -20,6 +26,8 @@ Point at a chart to read a value and its time. The bars turn orange from 80%, re
 At the top: the time span of the charts, the refresh interval, and **Pause**, which freezes the whole page to read it at ease.
 
 ## The processes
+
+![The processes as a tree](docs/demo_tree.png)
 
 - Click a column title to sort; click again to reverse.
 - **List** or **Tree** (each process under its parent, branches can be folded).
@@ -45,7 +53,9 @@ Ending a process is always confirmed first, with a warning when this VS Code ses
 
 ## What it costs
 
-Host Monitor reads `/proc` and `/sys` itself and starts no process. While the tab is hidden or paused, only the status bar is refreshed, every 5 seconds; with an empty status bar, nothing is read at all. Nothing leaves your machine.
+Host Monitor reads `/proc` and `/sys` itself and starts no process. While the tab is hidden or paused, only the status bar is refreshed, every 5 seconds; with an empty status bar, nothing is read at all.
+
+No telemetry: what it reads goes to your VS Code window and nowhere else.
 
 ## Limits
 
@@ -59,4 +69,5 @@ Host Monitor reads `/proc` and `/sys` itself and starts no process. While the ta
 - `npm run compile`, `npm run watch`.
 - `npm run check`: types. `npm test`: tests.
 - `npm run package`: builds the `.vsix`.
+- The images of this page (`docs/`) show an invented machine.
 - `src/core` knows nothing of the OS nor of VS Code. A new OS is a new `SystemReader` (`src/core/model.ts`), next to `src/linux`.
