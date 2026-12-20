@@ -2,7 +2,7 @@
     "name": "hmon",
     "displayName": "Host Monitor",
     "description": "A good-looking htop in an editor tab: CPU, memory, network, disks and processes of the Linux machine VS Code works on, local or remote.",
-    "version": "0.0.1",
+    "version": "0.0.2",
     "publisher": "aiekick",
     "icon": "medias/icon.png",
     "galleryBanner": {
@@ -50,6 +50,10 @@
                 "icon": "$(gear)"
             },
             {
+                "command": "hmon.process.showOutput",
+                "title": "Show Output"
+            },
+            {
                 "command": "hmon.process.terminate",
                 "title": "Terminate (SIGTERM)…"
             },
@@ -68,6 +72,10 @@
         ],
         "menus": {
             "commandPalette": [
+                {
+                    "command": "hmon.process.showOutput",
+                    "when": "false"
+                },
                 {
                     "command": "hmon.process.terminate",
                     "when": "false"
@@ -93,6 +101,11 @@
                 }
             ],
             "webview/context": [
+                {
+                    "command": "hmon.process.showOutput",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'process'",
+                    "group": "0_output@1"
+                },
                 {
                     "command": "hmon.process.terminate",
                     "when": "webviewId == 'hmon.monitor' && webviewSection == 'process'",

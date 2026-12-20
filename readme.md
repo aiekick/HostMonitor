@@ -33,10 +33,25 @@ At the top: the time span of the charts, the refresh interval, and **Pause**, wh
 - **List** or **Tree** (each process under its parent, branches can be folded).
 - The filter looks in the name, the command line, the user and the PID. Several words must all match. In a tree, the parents of the matching processes stay visible, dimmed.
 - **Per core**: 100% is one core, so a process busy on 4 cores shows 400%. **Whole machine**: 100% is all the cores together.
-- **Right click**: Terminate (SIGTERM), Kill (SIGKILL), Copy Command Line, Copy PID. The list holds still while the menu is open.
+- **Right click**: Show Output, Terminate (SIGTERM), Kill (SIGKILL), Copy Command Line, Copy PID. The list holds still while the menu is open.
 - **Keyboard**: arrows, Page Up/Down, Home and End to move, left and right to fold a branch, Delete to terminate.
 
 Ending a process is always confirmed first, with a warning when this VS Code session runs under it. You can only end the processes your user is allowed to.
+
+### The output of a process
+
+**Show Output**, in the menu of a process, opens an editor tab that follows what the process writes, live, with its colors. The tab stays when the process ends.
+
+Linux keeps no copy of what a process writes, so it depends on where the output goes:
+
+| The output goes to | Show Output |
+| --- | --- |
+| a file | shows the end of the file, then follows it, also when the log rotates |
+| the systemd journal | shows its last 1000 messages, then follows it, with `journalctl` |
+| pm2 | follows the log files of pm2 |
+| a pipe, a socket or a terminal | tells which program is at the other end, when it can be known |
+
+A pipe or a terminal is never read: that would take the data from the program that waits for it. You only see the output of the processes your user may read: your own, or all of them as root.
 
 ## Settings
 
@@ -53,7 +68,7 @@ Ending a process is always confirmed first, with a warning when this VS Code ses
 
 ## What it costs
 
-Host Monitor reads `/proc` and `/sys` itself and starts no process. While the tab is hidden or paused, only the status bar is refreshed, every 5 seconds; with an empty status bar, nothing is read at all.
+Host Monitor reads `/proc` and `/sys` itself and starts no process, except `journalctl` while a Show Output tab follows the journal. While the tab is hidden or paused, only the status bar is refreshed, every 5 seconds; with an empty status bar, nothing is read at all.
 
 No telemetry: what it reads goes to your VS Code window and nowhere else.
 

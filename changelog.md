@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.2 — 2026-12-20
+
+- **Show Output**, in the menu of a process: an editor tab follows what it writes, live and with its colors. Works when the output goes to a file (log rotation included), to the systemd journal, or to pm2. Otherwise (pipe, socket, terminal), a message tells where it goes and, when it can be known, to which program.
+
 ## 0.0.1 — 2026-12-20
 
 First version, for Linux machines, local or remote (Remote-SSH, WSL, container).

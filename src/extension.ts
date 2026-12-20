@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { ProcessInfo } from './core/model';
 import { Monitor } from './host/monitor';
+import { OutputTerminals } from './host/outputTerminal';
 import { MonitorPanel } from './host/panel';
 import { signalProcess } from './host/processActions';
 import { StatusBar } from './host/statusBar';
@@ -31,6 +32,7 @@ export function activate(aContext: vscode.ExtensionContext): void {
     const monitor = new Monitor(new LinuxReader(undefined, log), log);
     const panel = new MonitorPanel(aContext, monitor);
     const statusBar = new StatusBar(monitor);
+    const outputs = new OutputTerminals();
 
     /** The menu of a process gives the values of its row (data-vscode-context). */
     const onProcess = (aCommand: string, aAction: (aInfo: ProcessInfo) => unknown): vscode.Disposable =>
@@ -47,7 +49,9 @@ export function activate(aContext: vscode.ExtensionContext): void {
         monitor,
         panel,
         statusBar,
+        outputs,
         vscode.commands.registerCommand('hmon.open', () => panel.open()),
+        onProcess('hmon.process.showOutput', aInfo => outputs.show(aInfo)),
         onProcess('hmon.process.terminate', aInfo => signalProcess(aInfo, 'SIGTERM')),
         onProcess('hmon.process.kill', aInfo => signalProcess(aInfo, 'SIGKILL')),
         onProcess('hmon.process.copyCommand', aInfo => vscode.env.clipboard.writeText(aInfo.command || aInfo.name)),
