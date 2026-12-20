@@ -1,5 +1,8 @@
+import { CONNECTION_SHOWS, CONNECTION_SORTS, ConnectionShow, ConnectionSort } from '../core/connectionList';
 import { HistoryPoint } from '../core/history';
-import { HostInfo, MetricsSample, ProcessInfo, ProcessUsage } from '../core/model';
+import { ListUpdate } from '../core/listUpdate';
+import { Connection, HostInfo, MetricsSample, Mount, ProcessInfo, ProcessUsage } from '../core/model';
+import { MOUNT_SORTS, MountSort } from '../core/mountList';
 import { GroupKey, SortKey } from '../core/processList';
 import { RecordingRange, Snapshot } from '../core/recording';
 
@@ -29,8 +32,28 @@ export const GHOST_CHOICES = [0, 5, 15, 60, -1] as const;
 export type GhostChoice = typeof GHOST_CHOICES[number];
 export const UNTIL_CLEARED = -1;
 
+export const TABS = ['processes', 'connections', 'disks'] as const;
+export type TabKey = typeof TABS[number];
+
+/** Columns of the other lists that can be hidden, in their order. */
+export const CONNECTION_COLUMNS = ['protocol', 'pid', 'user'] as const;
+export type ConnectionColumn = typeof CONNECTION_COLUMNS[number];
+export const MOUNT_COLUMNS = ['total', 'available', 'inodes', 'read', 'write', 'type', 'source', 'options'] as const;
+export type MountColumn = typeof MOUNT_COLUMNS[number];
+
+/** How a list is shown. */
+export interface ListState<S extends string, C extends string> {
+    sort: S;
+    descending: boolean;
+    columns: C[];
+}
+
 /** How the page is arranged; kept from one opening to the next. */
 export interface ViewState {
+    tab: TabKey;
+    connections: ListState<ConnectionSort, ConnectionColumn> & { show: ConnectionShow; closing: boolean };
+    disks: ListState<MountSort, MountColumn> & { all: boolean };
+    /** The rest is about the processes, and the page. */
     sort: SortKey;
     descending: boolean;
     group: GroupKey;
@@ -62,6 +85,11 @@ export type HostToPageMessage =
     }
     | { type: 'settings'; settings: PageSettings }
     | { type: 'sample'; metrics: MetricsSample; processes: ProcessUpdate }
+    /** The lists that have no history: they stay live. Only that of the open tab is sent. */
+    | { type: 'lists'; connections?: ListUpdate<Connection>; mounts?: ListUpdate<Mount> }
+    /** From the menu of a row. */
+    | { type: 'goToProcess'; pid: number }
+    | { type: 'showConnections'; pid: number }
     /** Answer to 'seek'. range: the recording goes on meanwhile. */
     | { type: 'snapshot'; snapshot: Snapshot | null; range: RecordingRange | null }
     /** Answer to 'getHistory'. */
@@ -92,25 +120,44 @@ function oneOf<T>(aAllowed: readonly T[], aValue: unknown): T | undefined {
     return aAllowed.find(aItem => aItem === aValue);
 }
 
+function record(aValue: unknown): Record<string, unknown> {
+    return typeof aValue === 'object' && aValue !== null ? aValue as Record<string, unknown> : {};
+}
+
+function toListState<S extends string, C extends string>(
+    aValue: unknown, aSorts: readonly S[], aColumns: readonly C[], aStandard: ListState<S, C>
+): ListState<S, C> {
+    const { sort, descending, columns } = record(aValue);
+    const shown = Array.isArray(columns) ? aColumns.filter(aColumn => columns.includes(aColumn)) : aStandard.columns;
+    const known = oneOf(aSorts, sort);
+    // A sort that cannot be seen would look like no order at all
+    const hidden = known !== undefined && aColumns.some(aColumn => (aColumn as string) === known) && !shown.some(aColumn => (aColumn as string) === known);
+    return known === undefined || hidden
+        ? { sort: aStandard.sort, descending: aStandard.descending, columns: shown }
+        : { sort: known, descending: descending === true, columns: shown };
+}
+
 /** The kept view may come from another version: anything unknown falls back to the default. */
 export function toViewState(aValue: unknown): ViewState {
-    const value = (typeof aValue === 'object' && aValue !== null ? aValue : {}) as Partial<Record<keyof ViewState, unknown>>;
-    const { columns } = value;
-    const view: ViewState = {
-        sort: oneOf(SORT_KEYS, value.sort) ?? 'cpu',
-        descending: value.descending === true,
+    const value = record(aValue);
+    const connections = record(value.connections);
+    return {
+        tab: oneOf(TABS, value.tab) ?? 'processes',
+        connections: {
+            ...toListState(value.connections, CONNECTION_SORTS, CONNECTION_COLUMNS, { sort: 'state', descending: false, columns: [...CONNECTION_COLUMNS] }),
+            show: oneOf(CONNECTION_SHOWS, connections.show) ?? 'all',
+            closing: connections.closing === true
+        },
+        disks: {
+            ...toListState(value.disks, MOUNT_SORTS, MOUNT_COLUMNS,
+                { sort: 'path', descending: false, columns: ['total', 'available', 'inodes', 'read', 'write', 'type', 'source'] }),
+            all: record(value.disks).all === true
+        },
+        ...toListState(value, SORT_KEYS, OPTIONAL_COLUMNS, { sort: 'cpu', descending: true, columns: ['pid', 'user'] }),
         group: oneOf(GROUP_KEYS, value.group) ?? 'none',
         tree: value.tree === true,
         kernelThreads: value.kernelThreads === true,
-        columns: Array.isArray(columns) ? OPTIONAL_COLUMNS.filter(aColumn => columns.includes(aColumn)) : ['pid', 'user'],
         openTile: oneOf(TILES, value.openTile) ?? null,
         ghosts: oneOf(GHOST_CHOICES, value.ghosts) ?? 15
     };
-    // A sort that cannot be seen would look like no order at all
-    const hidden = oneOf<string>(OPTIONAL_COLUMNS, view.sort) !== undefined && !view.columns.some(aColumn => aColumn === view.sort);
-    if (hidden || oneOf(SORT_KEYS, value.sort) === undefined) {
-        view.sort = 'cpu';
-        view.descending = true;
-    }
-    return view;
 }

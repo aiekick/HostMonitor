@@ -1,5 +1,6 @@
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { after, test } from 'node:test';
@@ -137,6 +138,40 @@ test('cores: each thread gives its time to the core it ran on', async () => {
     assert.equal((await reader.processes(true))[0].usage.cores, undefined);
     threads(40, 60);
     assert.equal((await reader.processes(false))[0].usage.cores, undefined);
+});
+
+test('mounts: every one of them, the repeated ones marked', async () => {
+    const machine = new FakeMachine();
+    const root = path.dirname(machine.roots.proc);
+    machine.write('proc/self/mountinfo', [
+        `22 1 8:2 / ${root} rw - ext4 /dev/sda2 rw`, `23 22 8:2 /etc ${root}/etc ro - ext4 /dev/sda2 rw`,
+        '24 22 0:5 / /proc rw - proc proc rw', '25 22 9:9 / /not/there rw - ext4 /dev/gone rw'
+    ].join('\n'));
+    const reader = new LinuxReader(machine.roots);
+    await reader.mounts();
+    machine.counters(1);
+    const mounts = await reader.mounts();
+    assert.deepEqual(mounts.map(aMount => [aMount.secondary, aMount.readOnly, aMount.total !== null]),
+        [[false, false, true], [true, true, true], [true, false, false], [false, false, false]]);
+    assert.ok((mounts[0].read ?? 0) > 0);
+    assert.equal(mounts[3].read, null);
+    assert.ok(mounts[0].inodes === null || (mounts[0].inodesUsed ?? 0) > 0);
+    assert.equal(new Set(mounts.map(aMount => aMount.key)).size, 4);
+});
+
+test('connections of this machine, with their process', { skip: process.platform !== 'linux' }, async () => {
+    const server = net.createServer();
+    await new Promise<void>(aResolve => server.listen(0, '127.0.0.1', aResolve));
+    const { port } = server.address() as net.AddressInfo;
+    const client = net.connect(port, '127.0.0.1');
+    await new Promise(aResolve => client.on('connect', aResolve));
+    const connections = await new LinuxReader().connections();
+    client.destroy();
+    server.close();
+    const mine = connections.filter(aConnection => aConnection.localPort === port || aConnection.remotePort === port);
+    assert.deepEqual(mine.map(aConnection => aConnection.state).sort(), ['connected', 'connected', 'listening']);
+    assert.ok(mine.every(aConnection => aConnection.pid === process.pid && aConnection.user !== ''), JSON.stringify(mine));
+    assert.equal(new Set(connections.map(aConnection => aConnection.key)).size, connections.length);
 });
 
 test('this machine', { skip: process.platform !== 'linux' }, async () => {

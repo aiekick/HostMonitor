@@ -223,10 +223,9 @@ test('messages and kept view from another version', () => {
     assert.ok(isPageToHostMessage({ type: 'ready' }));
     assert.ok(!isPageToHostMessage({ type: 'toString' }));
     assert.ok(!isPageToHostMessage(null));
-    const standard = {
-        sort: 'cpu', descending: true, group: 'none', tree: false, kernelThreads: false, columns: ['pid', 'user'], openTile: null, ghosts: 15
-    };
-    assert.deepEqual(toViewState(undefined), standard);
+    const standard = toViewState(undefined);
+    assert.deepEqual([standard.tab, standard.sort, standard.descending, standard.group, standard.columns, standard.openTile, standard.ghosts],
+        ['processes', 'cpu', true, 'none', ['pid', 'user'], null, 15]);
     // As 0.0.2 kept it
     assert.deepEqual(toViewState({ sort: 'memory', descending: false, tree: true, kernelThreads: false }),
         { ...standard, sort: 'memory', descending: false, tree: true });

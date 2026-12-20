@@ -1,8 +1,9 @@
 import * as crypto from 'crypto';
 import * as vscode from 'vscode';
-import { ProcessInfo, ProcessSample } from '../core/model';
+import { ListSender } from '../core/listUpdate';
+import { Connection, Mount, ProcessInfo, ProcessSample } from '../core/model';
 import { timelineDuration } from '../core/recording';
-import { HostToPageMessage, PageToHostMessage, ProcessUpdate, isPageToHostMessage, toViewState } from '../shared/messages';
+import { HostToPageMessage, PageToHostMessage, ProcessUpdate, ViewState, isPageToHostMessage, toViewState } from '../shared/messages';
 import { Monitor, MonitorSample } from './monitor';
 import { Recorder } from './recorder';
 import { signalProcess } from './processActions';
@@ -25,6 +26,8 @@ export class MonitorPanel implements vscode.Disposable {
     private historyHours = 0;
     private hasTimeline = false;
     private processes = new Map<number, ProcessInfo>();
+    private readonly connections = new ListSender<Connection>();
+    private readonly mounts = new ListSender<Mount>();
     private readonly ended = new Map<string, ProcessInfo>();
     /** What the page already knows of each process, to send only the changes. */
     private sent = new Map<number, string>();
@@ -141,7 +144,7 @@ export class MonitorPanel implements vscode.Disposable {
     private async initialize(): Promise<void> {
         const info = await this.monitor.info();
         const view = toViewState(this.context.globalState.get(VIEW_STATE_KEY));
-        this.monitor.setPerCore(view.group === 'core');
+        this.setNeeds(view);
         const settings = pageSettings();
         this.chartDuration = settings.chartDuration;
         this.historyHours = settings.historyHours;
@@ -161,10 +164,39 @@ export class MonitorPanel implements vscode.Disposable {
         });
     }
 
+    private setNeeds(aView: ViewState): void {
+        // The page keeps its lists, but they were not kept up to date
+        this.connections.reset();
+        this.mounts.reset();
+        this.monitor.setNeeds({
+            perCore: aView.tab === 'processes' && aView.group === 'core',
+            connections: aView.tab === 'connections',
+            mounts: aView.tab === 'disks'
+        });
+    }
+
+    /** From the menu of another list. */
+    public goToProcess(aPid: number): void {
+        this.post({ type: 'goToProcess', pid: aPid });
+    }
+
+    public showConnections(aPid: number): void {
+        this.post({ type: 'showConnections', pid: aPid });
+    }
+
     private onSample(aSample: MonitorSample): void {
         if (!this.hasTimeline && this.ready && !this.paused && this.recorder.range()) {
             // The first sample has just been recorded
             void this.initialize();
+        }
+        const { connections, mounts } = aSample;
+        // Also while a past instant is shown: these lists have no past
+        if ((connections || mounts) && this.ready && !this.paused && this.panel?.visible) {
+            this.post({
+                type: 'lists',
+                ...(connections ? { connections: this.connections.update(connections) } : {}),
+                ...(mounts ? { mounts: this.mounts.update(mounts) } : {})
+            });
         }
         if (aSample.processes && this.ready && !this.paused && !this.past && this.panel?.visible) {
             this.post({ type: 'sample', metrics: aSample.metrics, processes: this.changes(aSample.processes) });
@@ -212,7 +244,7 @@ export class MonitorPanel implements vscode.Disposable {
                 break;
             case 'setView': {
                 const view = toViewState(aMessage.view);
-                this.monitor.setPerCore(view.group === 'core');
+                this.setNeeds(view);
                 await this.context.globalState.update(VIEW_STATE_KEY, view);
                 break;
             }

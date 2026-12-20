@@ -110,6 +110,45 @@ export interface ProcessSample {
     usage: ProcessUsage;
 }
 
+export type ConnectionState = 'listening' | 'connected' | 'connecting' | 'closing';
+
+/** A socket of the machine, as ss lists them. */
+export interface Connection {
+    /** Unique among those open at the same time. */
+    key: string;
+    protocol: 'TCP' | 'UDP';
+    localAddress: string;
+    localPort: number;
+    /** Empty while listening. */
+    remoteAddress: string;
+    remotePort: number;
+    state: ConnectionState;
+    user: string;
+    /** null: the process of another user, or a connection that has none left. */
+    pid: number | null;
+}
+
+/** One mount, as df lists them. */
+export interface Mount {
+    /** Unique: several file systems can be mounted on the same folder. */
+    key: string;
+    path: string;
+    source: string;
+    fsType: string;
+    options: string;
+    readOnly: boolean;
+    /** Virtual, or the same file system as another mount. */
+    secondary: boolean;
+    /** null: unknown, or a file system without a size. */
+    total: number | null;
+    used: number | null;
+    available: number | null;
+    inodes: number | null;
+    inodesUsed: number | null;
+    read: number | null;
+    write: number | null;
+}
+
 export interface DiskOptions {
     showVirtual: boolean;
     showNetwork: boolean;
@@ -121,4 +160,6 @@ export interface SystemReader {
     metrics(aDisks: DiskOptions): Promise<MetricsSample>;
     /** aPerCore: also tells on which cores each process ran, which costs a reading per thread. */
     processes(aPerCore: boolean): Promise<ProcessSample[]>;
+    connections(): Promise<Connection[]>;
+    mounts(): Promise<Mount[]>;
 }

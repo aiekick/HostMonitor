@@ -1,5 +1,7 @@
 // Parsers of the kernel's text files. No file access here.
 
+import { ConnectionState } from '../core/model';
+
 /** Cumulated CPU time, in clock ticks. */
 export interface CpuTimes {
     id: number;
@@ -117,10 +119,15 @@ export function parseDiskStats(aText: string): DiskCounters[] {
 }
 
 export interface MountEntry {
+    /** Device number: the same for every mount of a file system. */
     id: string;
     path: string;
     source: string;
     fsType: string;
+    options: string;
+    readOnly: boolean;
+    virtual: boolean;
+    network: boolean;
 }
 
 const VIRTUAL_TYPES = new Set([
@@ -140,9 +147,9 @@ function unescapeMountField(aField: string): string {
     return aField.replace(/\\([0-7]{3})/g, (_aMatch, aDigits: string) => String.fromCharCode(parseInt(aDigits, 8)));
 }
 
-/** /proc/self/mountinfo, one entry per file system: a bind mount shows the same disk again. */
-export function parseMounts(aText: string, aShowVirtual: boolean, aShowNetwork: boolean): MountEntry[] {
-    const byId = new Map<string, MountEntry>();
+/** /proc/self/mountinfo: every mount, in the order they were made. */
+export function parseMountInfo(aText: string): MountEntry[] {
+    const result: MountEntry[] = [];
     for (const line of aText.split('\n')) {
         // id parent major:minor root path options [tags] - type source options
         const separator = line.indexOf(' - ');
@@ -150,15 +157,29 @@ export function parseMounts(aText: string, aShowVirtual: boolean, aShowNetwork: 
             continue;
         }
         const left = line.slice(0, separator).split(' ');
-        const right = line.slice(separator + 3).split(' ');
-        const entry: MountEntry = {
+        const [fsType, source = '', superOptions = ''] = line.slice(separator + 3).split(' ');
+        // Those of the mount, then those of the file system that it does not repeat
+        const options = [...new Set([...left[5].split(','), ...superOptions.split(',')])].filter(aOption => aOption !== '');
+        const readOnly = left[5].split(',').includes('ro') || superOptions.split(',').includes('ro');
+        result.push({
             id: left[2],
             path: unescapeMountField(left[4]),
-            source: unescapeMountField(right[1] ?? ''),
-            fsType: right[0]
-        };
-        if ((!aShowVirtual && VIRTUAL_TYPES.has(entry.fsType)) || (!aShowNetwork && NETWORK_TYPES.has(entry.fsType))
-            || CONTAINER_FILES.has(entry.path)) {
+            source: unescapeMountField(source),
+            fsType: fsType,
+            options: options.filter(aOption => aOption !== (readOnly ? 'rw' : 'ro')).join(','),
+            readOnly: readOnly,
+            virtual: VIRTUAL_TYPES.has(fsType),
+            network: NETWORK_TYPES.has(fsType)
+        });
+    }
+    return result;
+}
+
+/** One mount per file system, the shortest path: a bind mount shows the same disk again. */
+export function mainMounts(aMounts: readonly MountEntry[], aShowVirtual: boolean, aShowNetwork: boolean): MountEntry[] {
+    const byId = new Map<string, MountEntry>();
+    for (const entry of aMounts) {
+        if ((!aShowVirtual && entry.virtual) || (!aShowNetwork && entry.network) || CONTAINER_FILES.has(entry.path)) {
             continue;
         }
         const known = byId.get(entry.id);
@@ -297,6 +318,71 @@ export function parseAuxv(aData: Uint8Array, aWordSize: 4 | 8): KernelConstants 
         } else if (word(offset) === AT_CLKTCK && value > 0) {
             result.ticksPerSecond = value;
         }
+    }
+    return result;
+}
+
+export interface SocketEntry {
+    localAddress: string;
+    localPort: number;
+    remoteAddress: string;
+    remotePort: number;
+    state: ConnectionState;
+    uid: number;
+    /** 0: no longer held by a process. */
+    inode: number;
+}
+
+/** IPv4 of 8 digits, IPv6 of 32: words of 4 bytes, in the order of the processor. */
+export function parseAddress(aHex: string, aLittleEndian: boolean): string {
+    const bytes: number[] = [];
+    for (let word = 0; word < aHex.length; word += 8) {
+        const digits = aHex.slice(word, word + 8).match(/../g) ?? [];
+        const values = digits.map(aDigits => parseInt(aDigits, 16));
+        bytes.push(...(aLittleEndian ? values.reverse() : values));
+    }
+    if (bytes.length === 4) {
+        return bytes.join('.');
+    }
+    const groups = Array.from({ length: 8 }, (_aValue, aIndex) => bytes[2 * aIndex] * 256 + bytes[2 * aIndex + 1]);
+    // An IPv4 connection through an IPv6 socket
+    if (groups.slice(0, 5).every(aGroup => aGroup === 0) && groups[5] === 0xffff) {
+        return bytes.slice(12).join('.');
+    }
+    const text = groups.map(aGroup => aGroup.toString(16)).join(':');
+    // The longest run of zeros is written "::"
+    const runs = text.match(/(?:^|:)0(?::0)+(?=:|$)/g) ?? [];
+    const longest = runs.reduce((aLongest, aRun) => aRun.replace(/:/g, '').length > aLongest.replace(/:/g, '').length ? aRun : aLongest, '');
+    return longest === '' ? text : text.replace(longest, ':').replace(/^:(?!:)/, '::').replace(/([^:]):$/, '$1::').replace(/^$|^:$/, '::');
+}
+
+const TCP_STATES: Record<string, ConnectionState> = {
+    '01': 'connected', '02': 'connecting', '03': 'connecting', '04': 'closing', '05': 'closing', '06': 'closing', '07': 'closing',
+    '08': 'closing', '09': 'closing', '0A': 'listening', '0B': 'closing', '0C': 'connecting'
+};
+
+/** /proc/net/tcp, tcp6, udp and udp6. */
+export function parseSockets(aText: string, aUdp: boolean, aLittleEndian: boolean): SocketEntry[] {
+    const result: SocketEntry[] = [];
+    for (const line of aText.split('\n')) {
+        const fields = line.trim().split(/\s+/);
+        if (fields.length < 10 || !/^\d+:$/.test(fields[0])) {
+            continue;
+        }
+        const [localAddress, localPort] = fields[1].split(':');
+        const [remoteAddress, remotePort] = fields[2].split(':');
+        const remote = parseInt(remotePort, 16);
+        // UDP has no connection: a socket without a peer waits for anyone
+        const state = aUdp ? (remote === 0 ? 'listening' : 'connected') : TCP_STATES[fields[3]] ?? 'closing';
+        result.push({
+            localAddress: parseAddress(localAddress, aLittleEndian),
+            localPort: parseInt(localPort, 16),
+            remoteAddress: state === 'listening' ? '' : parseAddress(remoteAddress, aLittleEndian),
+            remotePort: state === 'listening' ? 0 : remote,
+            state: state,
+            uid: Number(fields[7]),
+            inode: Number(fields[9])
+        });
     }
     return result;
 }

@@ -1,23 +1,24 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import {
-    CpuSample, DiskOptions, DiskSample, HostInfo, MemorySample, MetricsSample, MountSample, NetworkSample, ProcessInfo,
+    Connection, CpuSample, DiskOptions, DiskSample, HostInfo, MemorySample, MetricsSample, Mount, MountSample, NetworkSample, ProcessInfo,
     ProcessSample, SystemReader
 } from '../core/model';
 import { delay, exists, forEachLimited, listDirectory, listDirectoryNow, readNumber, readSmallText, readText, realPath, yieldToOthers } from './files';
 import {
-    ByteCounters, CpuTimes, DiskCounters, KernelConstants, MountEntry, ProcessStat, cpuShares, describeCommand, parseAuxv,
-    parseCpuInfo, parseCpuTimes, parseDiskStats, parseEffectiveUid, parseMemInfo, parseMounts, parseNetDev, parseOsName,
+    ByteCounters, CpuTimes, DiskCounters, KernelConstants, ProcessStat, cpuShares, describeCommand, parseAuxv,
+    parseCpuInfo, parseCpuTimes, parseDiskStats, parseEffectiveUid, mainMounts, parseMemInfo, parseMountInfo, parseNetDev, parseOsName,
     parsePasswd, parseProcessStat
 } from './parse';
 import { CpuSensors } from './sensors';
+import { SocketReader } from './sockets';
+import { SpaceReader } from './space';
 
 /** Rates need two readings: the first call waits that long between them. */
 const FIRST_DELAY_MS = 250;
 /** Older than that, a reading is dropped: the average since then would not show what happens now. */
 const MAX_AGE_MS = 15_000;
-/** Disk space moves slowly, and asking for it can wake a disk up. */
-const SPACE_INTERVAL_MS = 10_000;
+const USERS_INTERVAL_MS = 10_000;
 /** One command line in this many is read again at each refresh: a process may rewrite its own. */
 const COMMAND_ROTATION = 10;
 /** Reading the command line of a stuck process can block; the refresh does not wait longer. */
@@ -36,12 +37,6 @@ interface Counters {
     cpu: CpuTimes[];
     network: Map<string, ByteCounters>;
     disks: DiskCounters[];
-}
-
-interface Space {
-    total: number;
-    used: number;
-    available: number;
 }
 
 interface KnownProcess {
@@ -64,14 +59,15 @@ export class LinuxReader implements SystemReader {
     private readonly sensors: CpuSensors;
     private constants: KernelConstants | null = null;
     private users = new Map<number, string>();
+    private usersAt = -Infinity;
     private previous: Counters | null = null;
     private readonly physicalInterfaces = new Map<string, boolean>();
     private readonly physicalDisks = new Map<string, boolean>();
     private readonly coreIds = new Map<number, number | null>();
     private readonly sourceNames = new Map<string, string>();
-    private readonly space = new Map<string, Space>();
-    private readonly spacePending = new Set<string>();
-    private spaceAt = -Infinity;
+    private readonly space = new SpaceReader();
+    private readonly sockets: SocketReader;
+    private mountsBefore: { at: number; disks: DiskCounters[] } | null = null;
     private known = new Map<number, KnownProcess>();
     private processesAt = -Infinity;
     private turn = 0;
@@ -81,6 +77,7 @@ export class LinuxReader implements SystemReader {
         private readonly log: (aMessage: string) => void = () => undefined
     ) {
         this.sensors = new CpuSensors(roots.sys);
+        this.sockets = new SocketReader(roots.proc);
     }
 
     public async info(): Promise<HostInfo> {
@@ -268,13 +265,13 @@ export class LinuxReader implements SystemReader {
             write: rate(before.get(aDisk.id)?.written, aDisk.written, seconds)
         });
         const text = await readText(path.join(this.roots.proc, 'self', 'mountinfo')) ?? '';
-        const entries = parseMounts(text, aOptions.showVirtual, aOptions.showNetwork);
-        await this.refreshSpace(entries);
+        const entries = mainMounts(parseMountInfo(text), aOptions.showVirtual, aOptions.showNetwork);
+        const spaces = await this.space.read(entries);
 
         const mounts: MountSample[] = [];
         const counted = new Map<string, DiskCounters>();
         for (const entry of entries) {
-            const space = this.space.get(entry.path);
+            const space = spaces.get(entry.path);
             if (!space || space.total === 0) {
                 continue;
             }
@@ -286,7 +283,9 @@ export class LinuxReader implements SystemReader {
                 path: entry.path,
                 source: entry.source,
                 fsType: entry.fsType,
-                ...space,
+                total: space.total,
+                used: space.used,
+                available: space.available,
                 ...(device ? rates(device) : { read: null, write: null })
             });
         }
@@ -321,46 +320,57 @@ export class LinuxReader implements SystemReader {
         return aDisks.find(aDisk => aDisk.name === name);
     }
 
-    private async refreshSpace(aEntries: readonly MountEntry[]): Promise<void> {
-        const due = performance.now() - this.spaceAt > SPACE_INTERVAL_MS;
-        const paths = new Set(aEntries.map(aEntry => aEntry.path));
-        for (const known of this.space.keys()) {
-            if (!paths.has(known)) {
-                this.space.delete(known);
-            }
+    public async connections(): Promise<Connection[]> {
+        await this.refreshUsers();
+        return this.sockets.read(this.users);
+    }
+
+    public async mounts(): Promise<Mount[]> {
+        const [text, stats] = await Promise.all([
+            readText(path.join(this.roots.proc, 'self', 'mountinfo')), readText(path.join(this.roots.proc, 'diskstats'))
+        ]);
+        const now = { at: performance.now(), disks: parseDiskStats(stats ?? '') };
+        const before = this.mountsBefore && now.at - this.mountsBefore.at <= MAX_AGE_MS ? this.mountsBefore : null;
+        this.mountsBefore = now;
+        const entries = parseMountInfo(text ?? '');
+        const main = new Set(mainMounts(entries, false, true));
+        const spaces = await this.space.read(entries);
+        return Promise.all(entries.map(async (aEntry, aIndex) => {
+            const space = spaces.get(aEntry.path);
+            const sized = space !== undefined && space.total > 0;
+            const device = now.disks.find(aDisk => aDisk.id === aEntry.id) ?? await this.deviceOfSource(aEntry.source, now.disks);
+            const old = before?.disks.find(aDisk => aDisk.id === device?.id);
+            const seconds = before ? (now.at - before.at) / 1000 : 0;
+            return {
+                key: `${aIndex} ${aEntry.path}`,
+                path: aEntry.path,
+                source: aEntry.source,
+                fsType: aEntry.fsType,
+                options: aEntry.options,
+                readOnly: aEntry.readOnly,
+                secondary: !main.has(aEntry),
+                total: sized ? space.total : null,
+                used: sized ? space.used : null,
+                available: sized ? space.available : null,
+                // btrfs and others make inodes as needed, and say 0
+                inodes: space && space.inodes > 0 ? space.inodes : null,
+                inodesUsed: space && space.inodes > 0 ? space.inodesUsed : null,
+                read: device ? rate(old?.read, device.read, seconds) : null,
+                write: device ? rate(old?.written, device.written, seconds) : null
+            };
+        }));
+    }
+
+    private async refreshUsers(): Promise<void> {
+        if (performance.now() - this.usersAt > USERS_INTERVAL_MS) {
+            this.usersAt = performance.now();
+            this.users = parsePasswd(await readText(path.join(this.roots.etc, 'passwd')) ?? '');
         }
-        // A lost network server never answers: its request stays alone, and the others do not wait for it
-        const asked = [...paths].filter(aPath => !this.spacePending.has(aPath) && (due || !this.space.has(aPath)));
-        if (asked.length === 0) {
-            return;
-        }
-        if (due) {
-            this.spaceAt = performance.now();
-        }
-        const requests = asked.map(async aPath => {
-            this.spacePending.add(aPath);
-            try {
-                const stats = await fs.statfs(aPath);
-                this.space.set(aPath, {
-                    total: stats.blocks * stats.bsize,
-                    used: (stats.blocks - stats.bfree) * stats.bsize,
-                    available: stats.bavail * stats.bsize
-                });
-            } catch {
-                // Not reachable by this user: asked again later, not at each refresh
-                this.space.set(aPath, { total: 0, used: 0, available: 0 });
-            } finally {
-                this.spacePending.delete(aPath);
-            }
-        });
-        await Promise.race([Promise.all(requests), delay(COMMAND_TIMEOUT_MS)]);
     }
 
     private async readProcesses(aPerCore: boolean): Promise<ProcessSample[]> {
         const constants = this.constants ??= await this.readConstants();
-        if (this.turn % COMMAND_ROTATION === 0) {
-            this.users = parsePasswd(await readText(path.join(this.roots.etc, 'passwd')) ?? '');
-        }
+        await this.refreshUsers();
         this.turn++;
         const stats: { stat: ProcessStat; at: number }[] = [];
         const pids = (await listDirectory(this.roots.proc)).filter(aName => /^\d+$/.test(aName));

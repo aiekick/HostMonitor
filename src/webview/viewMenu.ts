@@ -1,8 +1,15 @@
-import { CpuMode, OPTIONAL_COLUMNS, OptionalColumn, PageSettings, GHOST_CHOICES, UNTIL_CLEARED, ViewState } from '../shared/messages';
+import {
+    CONNECTION_COLUMNS, ConnectionColumn, CpuMode, GHOST_CHOICES, MOUNT_COLUMNS, MountColumn, OPTIONAL_COLUMNS, OptionalColumn, PageSettings,
+    TabKey, UNTIL_CLEARED, ViewState
+} from '../shared/messages';
 import { Segmented, element } from './dom';
 
 const COLUMN_NAMES: Record<OptionalColumn, string> = {
     trend: 'CPU trend', share: 'Memory %', pid: 'PID', user: 'User', threads: 'Threads', state: 'State', time: 'CPU time'
+};
+const CONNECTION_COLUMN_NAMES: Record<ConnectionColumn, string> = { protocol: 'Protocol', pid: 'PID', user: 'User' };
+const MOUNT_COLUMN_NAMES: Record<MountColumn, string> = {
+    total: 'Size', available: 'Available', inodes: 'Inodes used', read: 'Read', write: 'Written', type: 'Type', source: 'Device', options: 'Options'
 };
 
 export interface ViewMenuEvents {
@@ -36,12 +43,43 @@ class DurationSelect {
     }
 }
 
+/** The columns of a list, to tick. */
+class ColumnChoice<C extends string> {
+    public readonly root = element('div', 'menu-columns');
+    private readonly boxes = new Map<C, HTMLInputElement>();
+
+    public constructor(private readonly columns: readonly C[], aNames: Record<C, string>, aPick: (aColumns: C[]) => void) {
+        for (const column of columns) {
+            const box = element('input');
+            this.boxes.set(column, box);
+            this.root.append(check(box, aNames[column], () => aPick(columns.filter(aColumn => this.boxes.get(aColumn)?.checked === true))));
+        }
+    }
+
+    public set(aShown: readonly C[]): void {
+        for (const column of this.columns) {
+            (this.boxes.get(column) as HTMLInputElement).checked = aShown.includes(column);
+        }
+    }
+}
+
+function check(aBox: HTMLInputElement, aText: string, aChange: () => void): HTMLElement {
+    aBox.type = 'checkbox';
+    aBox.addEventListener('change', aChange);
+    return element('label', 'check', aBox, aText);
+}
+
 /** Everything that is set once and then left alone, out of the page. */
 export class ViewMenu {
     public readonly root = element('div', 'view-menu');
     private readonly button = element('button', 'action', 'View');
     private readonly panel = element('div', 'menu-panel');
-    private readonly columns = new Map<OptionalColumn, HTMLInputElement>();
+    private readonly processColumns: ColumnChoice<OptionalColumn>;
+    private readonly connectionColumns: ColumnChoice<ConnectionColumn>;
+    private readonly mountColumns: ColumnChoice<MountColumn>;
+    /** Choices about the processes, when their tab is open. */
+    private readonly processChoices: HTMLElement;
+    private view: ViewState | null = null;
     private readonly kernelBox = element('input');
     private readonly kernelLabel: HTMLElement;
     private readonly cpuMode: Segmented<CpuMode>;
@@ -51,18 +89,11 @@ export class ViewMenu {
     private readonly history: DurationSelect;
 
     public constructor(aEvents: ViewMenuEvents) {
-        const check = (aBox: HTMLInputElement, aText: string, aChange: () => void): HTMLElement => {
-            aBox.type = 'checkbox';
-            aBox.addEventListener('change', aChange);
-            return element('label', 'check', aBox, aText);
-        };
-        const columns = OPTIONAL_COLUMNS.map(aColumn => {
-            const box = element('input');
-            this.columns.set(aColumn, box);
-            return check(box, COLUMN_NAMES[aColumn], () => aEvents.viewChanged({
-                columns: OPTIONAL_COLUMNS.filter(aKey => this.columns.get(aKey)?.checked === true)
-            }));
-        });
+        this.processColumns = new ColumnChoice(OPTIONAL_COLUMNS, COLUMN_NAMES, aColumns => aEvents.viewChanged({ columns: aColumns }));
+        this.connectionColumns = new ColumnChoice(CONNECTION_COLUMNS, CONNECTION_COLUMN_NAMES,
+            aColumns => this.view && aEvents.viewChanged({ connections: { ...this.view.connections, columns: aColumns } }));
+        this.mountColumns = new ColumnChoice(MOUNT_COLUMNS, MOUNT_COLUMN_NAMES,
+            aColumns => this.view && aEvents.viewChanged({ disks: { ...this.view.disks, columns: aColumns } }));
         this.kernelLabel = check(this.kernelBox, 'Kernel threads', () => aEvents.viewChanged({ kernelThreads: this.kernelBox.checked }));
         this.cpuMode = new Segmented<CpuMode>('CPU percentage', [
             ['core', 'One core', '100% is one core: a process busy on 4 cores shows 400%'],
@@ -72,19 +103,23 @@ export class ViewMenu {
             [[0, 'Off'], [5, '5 s'], [15, '15 s'], [60, '1 min'], [UNTIL_CLEARED, 'Until cleared']],
             aValue => aEvents.viewChanged({ ghosts: GHOST_CHOICES.find(aChoice => aChoice === aValue) }));
         this.duration = new DurationSelect('Time span of the charts',
-            [[60, '1 min'], [120, '2 min'], [300, '5 min'], [600, '10 min'], [3600, '1 h'], [21_600, '6 h'], [86_400, '24 h']], aValue => aEvents.settingChanged('chartDuration', aValue));
+            [[60, '1 min'], [120, '2 min'], [300, '5 min'], [600, '10 min'], [3600, '1 h'], [21_600, '6 h'], [86_400, '24 h']],
+            aValue => aEvents.settingChanged('chartDuration', aValue));
         this.interval = new DurationSelect('Refresh interval',
             [[0.5, '0.5 s'], [1, '1 s'], [2, '2 s'], [5, '5 s'], [10, '10 s']], aValue => aEvents.settingChanged('refreshInterval', aValue));
         this.history = new DurationSelect('How long the past is kept',
             [[0, 'Off'], [0.25, '15 min'], [1, '1 h'], [6, '6 h'], [24, '24 h']], aValue => aEvents.settingChanged('historyHours', aValue), 'h');
         const line = (aText: string, aControl: HTMLElement): HTMLElement => element('div', 'menu-line', element('span', '', aText), aControl);
-        this.panel.append(
-            element('div', 'menu-title dim', 'Columns'),
-            element('div', 'menu-columns', ...columns),
+        this.processChoices = element('div', '',
             element('div', 'menu-title dim', 'Processes'),
             this.kernelLabel,
             line('100% of CPU is', this.cpuMode.root),
-            line('By core, keep ghosts', this.ghosts.root),
+            line('By core, keep ghosts', this.ghosts.root)
+        );
+        this.panel.append(
+            element('div', 'menu-title dim', 'Columns'),
+            this.processColumns.root, this.connectionColumns.root, this.mountColumns.root,
+            this.processChoices,
             element('div', 'menu-title dim', 'Page'),
             line('Charts show', this.duration.root),
             line('Refresh every', this.interval.root),
@@ -108,8 +143,16 @@ export class ViewMenu {
     }
 
     public setView(aView: ViewState): void {
-        this.columns.forEach((aBox, aColumn) => {
-            aBox.checked = aView.columns.includes(aColumn);
+        this.view = aView;
+        this.processColumns.set(aView.columns);
+        this.connectionColumns.set(aView.connections.columns);
+        this.mountColumns.set(aView.disks.columns);
+        const ofTab: [TabKey, HTMLElement][] = [
+            ['processes', this.processColumns.root], ['processes', this.processChoices],
+            ['connections', this.connectionColumns.root], ['disks', this.mountColumns.root]
+        ];
+        ofTab.forEach(([aTab, aPart]) => {
+            aPart.hidden = aTab !== aView.tab;
         });
         this.kernelBox.checked = aView.kernelThreads;
         this.ghosts.set(aView.ghosts);

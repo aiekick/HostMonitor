@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { HistoryPoint, pushHistory, toHistoryPoint } from '../core/history';
-import { HostInfo, MetricsSample, ProcessSample, SystemReader } from '../core/model';
+import { Connection, HostInfo, MetricsSample, Mount, ProcessSample, SystemReader } from '../core/model';
 import { diskOptions, historyMs, pageSettings, statusItems } from './settings';
 
 /** Pace when no page is visible: for the status bar and the recording. */
@@ -12,6 +12,16 @@ export interface MonitorSample {
     metrics: MetricsSample;
     /** null when nothing needs them. */
     processes: ProcessSample[] | null;
+    /** null when their tab is not open. */
+    connections: Connection[] | null;
+    mounts: Mount[] | null;
+}
+
+/** What the visible page shows, besides the machine and its processes. */
+export interface PageNeeds {
+    perCore: boolean;
+    connections: boolean;
+    mounts: boolean;
 }
 
 /**
@@ -24,7 +34,7 @@ export class Monitor implements vscode.Disposable {
     public readonly onDidSample = this.sampled.event;
     private hostInfo: Promise<HostInfo> | null = null;
     private watched = false;
-    private perCore = false;
+    private needs: PageNeeds = { perCore: false, connections: false, mounts: false };
     private timer: NodeJS.Timeout | undefined;
     private reading = false;
     private disposed = false;
@@ -47,10 +57,10 @@ export class Monitor implements vscode.Disposable {
         }
     }
 
-    /** Whether the page needs to know on which cores the processes run. */
-    public setPerCore(aPerCore: boolean): void {
-        if (aPerCore !== this.perCore) {
-            this.perCore = aPerCore;
+    /** Nothing is read that the page does not show. */
+    public setNeeds(aNeeds: PageNeeds): void {
+        if (JSON.stringify(aNeeds) !== JSON.stringify(this.needs)) {
+            this.needs = aNeeds;
             if (this.watched) {
                 this.restart();
             }
@@ -89,13 +99,16 @@ export class Monitor implements vscode.Disposable {
         const watched = this.watched;
         const recording = historyMs() > 0;
         try {
-            const [metrics, processes] = await Promise.all([
+            const { perCore } = this.needs;
+            const [metrics, processes, connections, mounts] = await Promise.all([
                 this.reader.metrics(diskOptions()),
-                watched || recording ? this.reader.processes(this.perCore || recording) : null
+                watched || recording ? this.reader.processes(perCore || recording) : null,
+                watched && this.needs.connections ? this.reader.connections() : null,
+                watched && this.needs.mounts ? this.reader.mounts() : null
             ]);
             if (!this.disposed) {
                 pushHistory(this.history, toHistoryPoint(metrics), MEMORY_MS);
-                this.sampled.fire({ metrics: metrics, processes: processes });
+                this.sampled.fire({ metrics: metrics, processes: processes, connections: connections, mounts: mounts });
             }
         } catch (aError) {
             this.report(aError instanceof Error ? aError.stack ?? aError.message : String(aError));

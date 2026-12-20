@@ -1,5 +1,6 @@
 import { CoreGhost, coreRowKey } from './coreGhosts';
 import { CoreSample, ProcessInfo, ProcessUsage } from './model';
+import { matchesWords } from './sorting';
 
 export type SortKey = 'pid' | 'user' | 'cpu' | 'memory' | 'threads' | 'state' | 'time' | 'command';
 export type GroupKey = 'none' | 'user' | 'core';
@@ -100,12 +101,7 @@ export function commandArguments(aInfo: ProcessInfo): string {
 
 /** Every word of the filter must be in the pid, the user, the name or the command line. */
 export function matchesFilter(aInfo: ProcessInfo, aFilter: string): boolean {
-    const words = aFilter.toLowerCase().split(/\s+/).filter(aWord => aWord !== '');
-    if (words.length === 0) {
-        return true;
-    }
-    const text = `${aInfo.pid} ${aInfo.user} ${aInfo.name} ${aInfo.command}`.toLowerCase();
-    return words.every(aWord => text.includes(aWord));
+    return matchesWords(aFilter, `${aInfo.pid} ${aInfo.user} ${aInfo.name} ${aInfo.command}`, aInfo.pid);
 }
 
 function sortEntries(aEntries: ProcessEntry[], aOptions: ListOptions): ProcessEntry[] {

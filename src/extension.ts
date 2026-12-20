@@ -46,6 +46,11 @@ export function activate(aContext: vscode.ExtensionContext): void {
             return vscode.window.showInformationMessage('This process has already ended.');
         });
 
+    /** Copies a text the row gives itself. */
+    const onCopy = (aCommand: string, aKey: string): vscode.Disposable =>
+        vscode.commands.registerCommand(aCommand, (aRow?: Record<string, unknown>) =>
+            typeof aRow?.[aKey] === 'string' ? vscode.env.clipboard.writeText(aRow[aKey]) : undefined);
+
     aContext.subscriptions.push(
         output,
         monitor,
@@ -60,6 +65,16 @@ export function activate(aContext: vscode.ExtensionContext): void {
             panel.historyCleared();
         }),
         onProcess('hmon.process.showOutput', aInfo => outputs.show(aInfo)),
+        onProcess('hmon.process.showConnections', aInfo => panel.showConnections(aInfo.pid)),
+        vscode.commands.registerCommand('hmon.connection.goToProcess', (aRow?: { pid?: unknown }) => {
+            if (typeof aRow?.pid === 'number') {
+                panel.goToProcess(aRow.pid);
+            }
+        }),
+        onCopy('hmon.connection.copyLocal', 'local'),
+        onCopy('hmon.connection.copyRemote', 'remote'),
+        onCopy('hmon.mount.copyPath', 'path'),
+        onCopy('hmon.mount.copySource', 'source'),
         onProcess('hmon.process.terminate', aInfo => signalProcess(aInfo, 'SIGTERM')),
         onProcess('hmon.process.kill', aInfo => signalProcess(aInfo, 'SIGKILL')),
         onProcess('hmon.process.copyCommand', aInfo => vscode.env.clipboard.writeText(aInfo.command || aInfo.name)),

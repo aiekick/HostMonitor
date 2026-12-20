@@ -1,8 +1,8 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    cpuShares, describeCommand, parseAuxv, parseCpuInfo, parseCpuTimes, parseDiskStats, parseEffectiveUid, parseMemInfo,
-    parseMounts, parseNetDev, parseOsName, parsePasswd, parseProcessStat
+    cpuShares, describeCommand, mainMounts, parseAddress, parseAuxv, parseCpuInfo, parseCpuTimes, parseDiskStats, parseEffectiveUid, parseMemInfo,
+    parseMountInfo, parseNetDev, parseOsName, parsePasswd, parseProcessStat, parseSockets
 } from '../src/linux/parse';
 
 test('cpu times: guest time is not counted twice, the numbers of the cores are kept', () => {
@@ -57,7 +57,7 @@ const MOUNTS = [
 ].join('\n');
 
 test('mounts: one per file system, virtual and network ones on demand', () => {
-    const paths = (aVirtual: boolean, aNetwork: boolean): string[] => parseMounts(MOUNTS, aVirtual, aNetwork).map(aMount => aMount.path);
+    const paths = (aVirtual: boolean, aNetwork: boolean): string[] => mainMounts(parseMountInfo(MOUNTS), aVirtual, aNetwork).map(aMount => aMount.path);
     assert.deepEqual(paths(false, false), ['/', '/mnt/my disk']);
     assert.deepEqual(paths(false, true), ['/', '/mnt/my disk', '/mnt/nas']);
     assert.deepEqual(paths(true, false), ['/', '/mnt/my disk', '/proc', '/run']);
@@ -113,4 +113,45 @@ test('auxv in 64 and 32 bit words', () => {
     const narrow = new Uint32Array([17, 100, 6, 4096, 0, 0]);
     assert.deepEqual(parseAuxv(new Uint8Array(narrow.buffer), 4), { pageSize: 4096, ticksPerSecond: 100 });
     assert.deepEqual(parseAuxv(new Uint8Array(3), 8), { pageSize: 4096, ticksPerSecond: 100 });
+});
+
+test('mount options: those of the mount and of the file system, read-only from either', () => {
+    const [plain, frozen] = parseMountInfo([
+        '22 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw,errors=remount-ro',
+        '23 1 8:3 / /mnt/usb rw,nosuid - vfat /dev/sdb1 ro,utf8'
+    ].join('\n'));
+    assert.deepEqual([plain.options, plain.readOnly], ['rw,relatime,errors=remount-ro', false]);
+    assert.deepEqual([frozen.options, frozen.readOnly], ['nosuid,ro,utf8', true]);
+});
+
+test('addresses of sockets', () => {
+    const little = (aHex: string): string => parseAddress(aHex, true);
+    assert.equal(little('0100007F'), '127.0.0.1');
+    assert.equal(parseAddress('7F000001', false), '127.0.0.1');
+    assert.equal(little('00000000000000000000000000000000'), '::');
+    assert.equal(little('00000000000000000000000001000000'), '::1');
+    assert.equal(little('B80D0120000000000000000001000000'), '2001:db8::1');
+    // Two runs of zeros: only the longest is shortened
+    assert.equal(little('B80D0120000000000100000000000000'), '2001:db8::1:0:0');
+    assert.equal(little('B80D0120000000000000000000000000'), '2001:db8::');
+    assert.equal(little('000080FE00000000FF5D8B02B2A1C3FE'), 'fe80::28b:5dff:fec3:a1b2');
+    // IPv4 through an IPv6 socket
+    assert.equal(little('0000000000000000FFFF00000A01A8C0'), '192.168.1.10');
+});
+
+test('sockets of the kernel', () => {
+    const text = [
+        '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode',
+        '   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12345 1 0000000000000000 100 0 0 10 0',
+        '   1: 0A01A8C0:01BB 0B01A8C0:C350 01 00000000:00000000 00:00000000 00000000     0        0 777 1 0 20 4 30 10 -1',
+        '   2: 0A01A8C0:01BB 0B01A8C0:C351 06 00000000:00000000 03:00000000 00000000     0        0 0 3 0',
+        ''
+    ].join('\n');
+    const sockets = parseSockets(text, false, true);
+    assert.deepEqual(sockets[0], {
+        localAddress: '127.0.0.1', localPort: 8080, remoteAddress: '', remotePort: 0, state: 'listening', uid: 1000, inode: 12345
+    });
+    assert.deepEqual(sockets.map(aSocket => aSocket.state), ['listening', 'connected', 'closing']);
+    assert.deepEqual([sockets[1].remoteAddress, sockets[1].remotePort], ['192.168.1.11', 50000]);
+    assert.equal(parseSockets(text.replace(' 0A ', ' 07 '), true, true)[0].state, 'listening');
 });

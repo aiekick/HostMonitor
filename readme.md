@@ -8,9 +8,10 @@ htop in an editor tab, with a real interface: the CPU, the memory, the network, 
 
 ![The monitor: the machine in four tiles, its processes, and the bar to go back in time](docs/demo_monitor.png)
 
-- **Clear at a glance**: four tiles, then the processes. The details open on a click.
+- **Clear at a glance**: four tiles, then one list per tab. The details open on a click.
 - **Back in time**: the last hour is recorded. Go back to any moment and see what was running then.
 - **By user, by core, as a tree**: the processes grouped the way you look for them.
+- **Connections and disks**: who listens, who is connected, what is full, each in its tab.
 - **Ghosts**: a process that stops running on a core fades slowly instead of vanishing.
 - **Show Output**: follow what a process writes, live.
 - **Light**: it reads the kernel directly, for about 1% of a core with a hundred processes.
@@ -49,20 +50,32 @@ The charts can show up to 24 h: over 10 minutes, each point is the highest value
 
 The history is a SQLite file of your user, on the monitored machine, in the folder VS Code gives to the extension. An hour takes some megabytes. **It holds the command lines of the processes, which sometimes contain passwords**: only your user can read it, and what expires is erased from the file. **Host Monitor: Clear History** deletes it at once; **Off** deletes it and stops recording.
 
+## The tabs
+
+**Processes**, **Connections** and **Disks** are three lists with the same gestures:
+
+- Click a column title to sort; click again to reverse.
+- One filter for all. Several words must all match; `pid:1234` finds a process and what belongs to it.
+- Right click for the actions of a row. The list holds still while the menu is open.
+- Keyboard: arrows, Page Up/Down, Home and End to move; left and right between the tabs.
+- The **View** menu chooses the columns. In a narrow tab, the last ones are left out.
+
+A list is only read while its tab is open. Only the processes have a history: the other lists stay live, and say so, when the page shows a past moment.
+
 ## The processes
 
 ![The processes of each user, as trees](docs/demo_tree.png)
 
-- Click a column title to sort; click again to reverse. The busier a process, the darker its CPU cell.
-- The filter looks in the name, the command line, the user and the PID. Several words must all match.
+- The busier a process, the darker its CPU cell.
+- The filter looks in the name, the command line, the user and the PID.
 - **Group by**:
   - **None**: one list.
   - **User**: the processes of each user, with their total of CPU and memory.
   - **Core**: what runs on each core now, and the share of the core it takes.
 - **Tree**: each process under its parent, in one list or inside each user. With a filter, the parents of the matching processes stay visible, dimmed.
 - Click the head of a group, or the arrow of a branch, to fold it.
-- **Right click**: Show Output, Terminate (SIGTERM), Kill (SIGKILL), Copy Command Line, Copy PID. The list holds still while the menu is open.
-- **Keyboard**: arrows, Page Up/Down, Home and End to move, left and right to fold, Delete to terminate.
+- **Right click**: Show Output, Show Connections, Terminate (SIGTERM), Kill (SIGKILL), Copy Command Line, Copy PID.
+- **Keyboard**: left and right to fold, Delete to terminate.
 
 Ending a process is always confirmed first, with a warning when this VS Code session runs under it. You can only end the processes your user is allowed to.
 
@@ -74,7 +87,7 @@ A program with several threads can be under several cores at once. Linux moves t
 
 ### The View menu
 
-- **Columns**: CPU trend, memory %, PID, user, threads, state, CPU time.
+- **Columns** of the open tab. For the processes: CPU trend, memory %, PID, user, threads, state, CPU time.
 - **100% of CPU is**: one core (a process busy on 4 cores shows 400%) or all cores together. Under **Group by: Core**, it is always the core.
 - **By core, keep ghosts**: off, 5 s, 15 s, 1 min, or until cleared.
 - **Kernel threads**, the time span of the charts, the refresh interval and how long the history is kept.
@@ -95,6 +108,30 @@ Linux keeps no copy of what a process writes, so it depends on where the output 
 | a pipe, a socket or a terminal | tells which program is at the other end, when it can be known |
 
 A pipe or a terminal is never read: that would take the data from the program that waits for it. You only see the output of the processes your user may read: your own, or all of them as root.
+
+## The connections
+
+![The ports that listen, and the connections in use](docs/demo_connections.png)
+
+The TCP and UDP sockets of the machine: process, addresses, state, user. The ports that listen come first.
+
+- **network** marks a port other machines can try to reach. Without it, the port only answers this machine. A firewall may still stop what is marked.
+- **Show**: all, only the ports that listen, or only the connections in use. **Closing** adds those being closed, which the kernel keeps for a minute.
+- **Right click**: Go to Process, Copy Local Address, Copy Remote Address.
+
+Linux only tells which process holds a socket for the processes of your user. For the others, you see the user. As root, you see them all.
+
+## The disks
+
+![The file systems, as df shows them](docs/demo_disks.png)
+
+The mounted file systems, as `df` lists them: space, inodes, reads and writes, type and device.
+
+- **Inodes used**: a file system without free inodes refuses new files while there is room left. An orange dot warns from 80%.
+- **read-only** marks the file systems that cannot be written.
+- **All mounts** adds the virtual ones (tmpfs, proc...), and those mounted several times.
+- The network file systems are listed here, whatever the settings of the tile.
+- **Right click**: Copy Path, Copy Device.
 
 ## Settings
 
@@ -120,6 +157,7 @@ No telemetry: what it reads goes to your VS Code window and to the history file 
 
 - In a container, the figures are those the container is given. Docker shows the CPU and the memory of the whole host, without the limits of the container. Temperatures are always those of the host.
 - The temperature needs a sensor the kernel knows (`coretemp`, `k10temp`...); most virtual machines have none.
+- The connections are those of the network of VS Code: a container with its own network shows its own.
 - A user who is not in `/etc/passwd` (LDAP...) shows as a number.
 - The history has a hole where no window was open on the machine, and one sample every 5 seconds where none showed the monitor.
 - No GPU.

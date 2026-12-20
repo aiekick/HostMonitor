@@ -2,7 +2,7 @@
     "name": "hmon",
     "displayName": "Host Monitor",
     "description": "A good-looking htop in an editor tab: CPU, memory, network, disks and processes of the Linux machine VS Code works on, local or remote. Go back in time to see what was running.",
-    "version": "0.0.4",
+    "version": "0.0.5",
     "publisher": "aiekick",
     "icon": "medias/icon.png",
     "galleryBanner": {
@@ -59,6 +59,30 @@
                 "title": "Show Output"
             },
             {
+                "command": "hmon.process.showConnections",
+                "title": "Show Connections"
+            },
+            {
+                "command": "hmon.connection.goToProcess",
+                "title": "Go to Process"
+            },
+            {
+                "command": "hmon.connection.copyLocal",
+                "title": "Copy Local Address"
+            },
+            {
+                "command": "hmon.connection.copyRemote",
+                "title": "Copy Remote Address"
+            },
+            {
+                "command": "hmon.mount.copyPath",
+                "title": "Copy Path"
+            },
+            {
+                "command": "hmon.mount.copySource",
+                "title": "Copy Device"
+            },
+            {
                 "command": "hmon.process.terminate",
                 "title": "Terminate (SIGTERM)…"
             },
@@ -96,6 +120,30 @@
                 {
                     "command": "hmon.process.copyPid",
                     "when": "false"
+                },
+                {
+                    "command": "hmon.process.showConnections",
+                    "when": "false"
+                },
+                {
+                    "command": "hmon.connection.goToProcess",
+                    "when": "false"
+                },
+                {
+                    "command": "hmon.connection.copyLocal",
+                    "when": "false"
+                },
+                {
+                    "command": "hmon.connection.copyRemote",
+                    "when": "false"
+                },
+                {
+                    "command": "hmon.mount.copyPath",
+                    "when": "false"
+                },
+                {
+                    "command": "hmon.mount.copySource",
+                    "when": "false"
                 }
             ],
             "editor/title": [
@@ -130,6 +178,36 @@
                     "command": "hmon.process.copyPid",
                     "when": "webviewId == 'hmon.monitor' && webviewSection == 'process'",
                     "group": "2_copy@2"
+                },
+                {
+                    "command": "hmon.process.showConnections",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'process'",
+                    "group": "0_output@2"
+                },
+                {
+                    "command": "hmon.connection.goToProcess",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'connection' && hasProcess",
+                    "group": "0_go@1"
+                },
+                {
+                    "command": "hmon.connection.copyLocal",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'connection'",
+                    "group": "2_copy@1"
+                },
+                {
+                    "command": "hmon.connection.copyRemote",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'connection' && hasRemote",
+                    "group": "2_copy@2"
+                },
+                {
+                    "command": "hmon.mount.copyPath",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'mount'",
+                    "group": "2_copy@1"
+                },
+                {
+                    "command": "hmon.mount.copySource",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'mount'",
+                    "group": "2_copy@2"
                 }
             ]
         },
@@ -146,18 +224,8 @@
                 },
                 "hmon.chartDuration": {
                     "type": "number",
-                    "enum": [
-                        60,
-                        120,
-                        300,
-                        600
-                    ],
-                    "enumItemLabels": [
-                        "1 minute",
-                        "2 minutes",
-                        "5 minutes",
-                        "10 minutes"
-                    ],
+                    "enum": [60, 120, 300, 600, 3600, 21600, 86400],
+                    "enumItemLabels": ["1 minute", "2 minutes", "5 minutes", "10 minutes", "1 hour", "6 hours", "24 hours"],
                     "default": 120,
                     "order": 2,
                     "description": "Time span of the charts, in seconds. Beyond 10 minutes, the past comes from the history."
@@ -178,14 +246,8 @@
                 },
                 "hmon.processes.cpuMode": {
                     "type": "string",
-                    "enum": [
-                        "core",
-                        "machine"
-                    ],
-                    "enumDescriptions": [
-                        "100% is one core: a process busy on 4 cores shows 400%.",
-                        "100% is the whole machine, all cores together."
-                    ],
+                    "enum": ["core", "machine"],
+                    "enumDescriptions": ["100% is one core: a process busy on 4 cores shows 400%.", "100% is the whole machine, all cores together."],
                     "default": "core",
                     "order": 4,
                     "description": "What 100% of CPU means for a process."
@@ -206,29 +268,16 @@
                     "type": "array",
                     "items": {
                         "type": "string",
-                        "enum": [
-                            "cpu",
-                            "memory",
-                            "temperature",
-                            "load",
-                            "network",
-                            "disk"
-                        ]
+                        "enum": ["cpu", "memory", "temperature", "load", "network", "disk"]
                     },
                     "uniqueItems": true,
-                    "default": [
-                        "cpu",
-                        "memory"
-                    ],
+                    "default": ["cpu", "memory"],
                     "order": 7,
                     "description": "What the status bar shows, in this order. Empty: nothing."
                 },
                 "hmon.statusBar.alignment": {
                     "type": "string",
-                    "enum": [
-                        "left",
-                        "right"
-                    ],
+                    "enum": ["left", "right"],
                     "default": "right",
                     "order": 8,
                     "description": "Side of the status bar."

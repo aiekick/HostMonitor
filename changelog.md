@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.5 — 2026-12-20
+
+- **Tabs**: Processes, Connections and Disks, with the same gestures and one filter.
+- **Connections**: the ports that listen, with a mark on those other machines can try to reach, and the connections in use, with their process and their user. From a connection, **Go to Process**; from a process, **Show Connections**.
+- **Disks**: the mounted file systems as `df` lists them, with their inodes, their reads and writes, and a mark on those that are read-only. **All mounts** adds the virtual and repeated ones.
+- The filter accepts `pid:1234`.
+- In a narrow tab, the last optional columns are left out one by one, instead of all at once.
+- Fixed: VS Code marked the chart durations of 1 h, 6 h and 24 h as wrong in `settings.json`.
+
 ## 0.0.4 — 2026-12-20
 
 - **History**: the last hour is recorded, also while the monitor is closed. Click a large chart, or use the new bar at the bottom, and the whole page shows that moment: tiles, cores and processes.

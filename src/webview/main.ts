@@ -8,7 +8,8 @@ import { HostToPageMessage, PageSettings, PageToHostMessage, ViewState, toViewSt
 import { ChartWindow, forgetColors } from './chart';
 import { DetailPane } from './details';
 import { element, setText } from './dom';
-import { ProcessTable } from './processes';
+import { Lists } from './lists';
+import { setBottomInset } from './table';
 import { TileBar } from './tiles';
 import { Timeline } from './timeline';
 import { ViewMenu } from './viewMenu';
@@ -53,7 +54,7 @@ const timeline = new Timeline({
     live: () => vscodeApi.postMessage({ type: 'live' })
 });
 const details = new DetailPane(aTime => timeline.seek(aTime));
-const table = new ProcessTable({
+const lists = new Lists({
     viewChanged: changeView,
     terminate: aInfo => vscodeApi.postMessage({ type: 'terminate', pid: aInfo.pid, start: aInfo.start })
 });
@@ -66,7 +67,7 @@ app.append(
     element('header', '', element('div', 'host', hostName, uptime), element('div', 'controls', pausedAt, pauseButton, menu.root)),
     tiles.root,
     details.root,
-    table.root,
+    lists.root,
     timeline.root
 );
 
@@ -81,6 +82,7 @@ function showMoment(): void {
     const moment = past ? timeline.describe() : null;
     setText(pausedAt, moment ?? (paused && sampleTime > 0 ? `Paused at ${new Date(sampleTime).toLocaleTimeString()}` : ''));
     document.body.classList.toggle('past', moment !== null);
+    lists.setPast(moment !== null);
 }
 window.setInterval(showMoment, 1000);
 
@@ -101,14 +103,15 @@ function applyView(aView: ViewState): void {
     tiles.setOpen(aView.openTile);
     details.setOpen(aView.openTile);
     menu.setView(aView);
-    table.setView(aView);
+    lists.setView(aView);
+    lists.setPast(past);
     drawCharts(false);
 }
 
 function applySettings(aSettings: PageSettings): void {
     settings = aSettings;
     menu.setSettings(aSettings);
-    table.setCpuMode(aSettings.cpuMode);
+    lists.processes.setCpuMode(aSettings.cpuMode);
     drawCharts(false);
 }
 
@@ -171,10 +174,10 @@ window.addEventListener('message', (aEvent: MessageEvent<HostToPageMessage>) => 
             chartEnd = 0;
             past = false;
             cursor = null;
-            table.startAgain();
+            lists.processes.startAgain();
             timeline.setRecording(message.timeline, message.settings.historyHours * 3_600_000);
             details.setPickable(timeline.isShown);
-            table.bottomInset = timeline.root.offsetHeight;
+            setBottomInset(timeline.root.offsetHeight);
             // The player has its own pause
             pauseButton.hidden = timeline.isShown;
             document.body.classList.toggle('recording', timeline.isShown);
@@ -201,8 +204,9 @@ window.addEventListener('message', (aEvent: MessageEvent<HostToPageMessage>) => 
             sampleTime = metrics.time;
             tiles.update(metrics);
             details.update(metrics);
-            table.update(processes, metrics.time, metrics.cpu?.cores ?? [], metrics.memory?.total ?? 0);
-            menu.setKernelThreads(table.hasKernelThreads);
+            lists.processes.update(processes, metrics.time, metrics.cpu?.cores ?? [], metrics.memory?.total ?? 0);
+            lists.showCount();
+            menu.setKernelThreads(lists.processes.hasKernelThreads);
             setText(uptime, metrics.uptime === null ? '' : `up ${formatUptime(metrics.uptime)}`);
             if (!animating()) {
                 drawCharts(false);
@@ -210,6 +214,17 @@ window.addEventListener('message', (aEvent: MessageEvent<HostToPageMessage>) => 
             document.body.classList.add('loaded');
             break;
         }
+        case 'lists':
+            if (!paused) {
+                lists.updateLists(message.connections, message.mounts);
+            }
+            break;
+        case 'goToProcess':
+            lists.goToProcess(message.pid);
+            break;
+        case 'showConnections':
+            lists.showConnections(message.pid);
+            break;
         case 'snapshot':
             // Back to the present before the answer came: too late
             if (!past) {
@@ -239,7 +254,8 @@ function showSnapshot(aSnapshot: Snapshot, aRange: RecordingRange): void {
     timeline.setPast(metrics.time, aSnapshot.previous, aSnapshot.next, aRange);
     tiles.update(metrics);
     details.update(metrics);
-    table.showPast(aSnapshot);
+    lists.processes.showPast(aSnapshot);
+    lists.showCount();
     setText(uptime, metrics.uptime === null ? '' : `up ${formatUptime(metrics.uptime)}`);
     showMoment();
     followCursor(aRange.to);
