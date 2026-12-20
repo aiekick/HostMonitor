@@ -6,7 +6,14 @@ htop in an editor tab, with a real interface: the CPU, the memory, the network, 
 ![Platform](https://img.shields.io/badge/platform-Linux-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-![The monitor: the machine in four tiles, and its processes](docs/demo_monitor.png)
+![The monitor: the machine in four tiles, its processes, and the bar to go back in time](docs/demo_monitor.png)
+
+- **Clear at a glance**: four tiles, then the processes. The details open on a click.
+- **Back in time**: the last hour is recorded. Go back to any moment and see what was running then.
+- **By user, by core, as a tree**: the processes grouped the way you look for them.
+- **Ghosts**: a process that stops running on a core fades slowly instead of vanishing.
+- **Show Output**: follow what a process writes, live.
+- **Light**: it reads the kernel directly, for about 1% of a core with a hundred processes.
 
 It monitors **Linux** machines only for now. From Windows or macOS, open a remote window on a Linux machine and install it there.
 
@@ -29,7 +36,7 @@ Point at a chart to read a value and its time. An orange dot or bar means 80% fu
 
 ![A past moment: what ran on each core then](docs/demo_history.png)
 
-The last hour is recorded, also while the monitor is closed. The bar at the bottom plays it like a video:
+By default the last hour is recorded, also while the monitor is closed. The bar at the bottom plays it like a video:
 
 - **Click a large chart**, or drag on the bar: the whole page shows that moment. Tiles, cores, processes with their command lines, sort, filter, groups and ghosts work as usual.
 - **Buttons**: play backward, previous sample, pause or play, next sample, speed (1× to 60×).
@@ -107,7 +114,7 @@ A pipe or a terminal is never read: that would take the data from the program th
 
 Host Monitor reads `/proc` and `/sys` itself and starts no process, except `journalctl` while a Show Output tab follows the journal. While the tab is hidden, it reads every 5 seconds, for the status bar and the history; with an empty status bar and no history, nothing is read at all. When several windows look at the same machine, one records for all.
 
-No telemetry: what it reads goes to your VS Code window and nowhere else.
+No telemetry: what it reads goes to your VS Code window and to the history file on the monitored machine, nowhere else.
 
 ## Limits
 

@@ -81,7 +81,7 @@ test('process name and command line', () => {
     // Cut by the kernel at 15 bytes
     assert.equal(describeCommand('systemd-journal', '/usr/lib/systemd/systemd-journald\0').name, 'systemd-journald');
     // Title written by the program
-    assert.equal(describeCommand('node /srv/works', 'node /srv/workspace/server.ts\0\0\0\0').name, 'node');
+    assert.equal(describeCommand('node /srv/websi', 'node /srv/website/server.ts\0\0\0\0').name, 'node');
     assert.equal(describeCommand('MainThread', '/opt/node\0a.js\0').name, 'node');
     assert.deepEqual(describeCommand('nginx', 'nginx: master process /usr/sbin/nginx\0'),
         { name: 'nginx', command: 'nginx: master process /usr/sbin/nginx' });
