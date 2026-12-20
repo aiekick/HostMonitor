@@ -7,7 +7,7 @@ import {
 import { Snapshot } from '../core/recording';
 import { CpuMode, ProcessUpdate, UNTIL_CLEARED, ViewState } from '../shared/messages';
 import { Segmented, element, setText, setTitle } from './dom';
-import { Cells, ListTab, TableColumn, VirtualTable } from './table';
+import { Cells, ListTab, TableColumn, VirtualTable, setLoadTint } from './table';
 
 const TREND_POINTS = 40;
 const INDENT = 16;
@@ -115,6 +115,11 @@ export class ProcessTab implements ListTab {
     public setFilter(aFilter: string): void {
         this.filter = aFilter;
         this.rebuild();
+    }
+
+    /** CPU in the unit chosen for the processes. */
+    public formatCpu(aCpu: number): string {
+        return formatProcessCpu(this.shownCpu(aCpu));
     }
 
     /** Name of a running process, empty when it is not known. */
@@ -334,10 +339,7 @@ export class ProcessTab implements ListTab {
         const cpu = byCore ? aRow.cpu : usage.cpu;
         setText(aCells.cpu, formatProcessCpu(byCore ? cpu : this.shownCpu(cpu)));
         aCells.cpu.classList.toggle('dim', cpu < 0.05 || aRow.age > 0);
-        // A tint to find the busy ones without reading: light from 1%, full at one core
-        aCells.cpu.style.backgroundColor = cpu < 1 || aRow.age > 0
-            ? ''
-            : `color-mix(in srgb, var(--series-1) ${Math.round(Math.min(50, 5 + cpu * 0.45))}%, transparent)`;
+        setLoadTint(aCells.cpu, aRow.age > 0 ? 0 : cpu);
         setText(aCells.memory, formatBytes(usage.rss));
         setText(aCells.share, this.memoryShare(usage.rss));
         setText(aCells.pid, String(info.pid));

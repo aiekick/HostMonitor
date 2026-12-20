@@ -128,6 +128,33 @@ export interface Connection {
     pid: number | null;
 }
 
+/** finished: it did its work and ended well. */
+export type ServiceState = 'running' | 'finished' | 'failed' | 'starting' | 'stopping' | 'stopped';
+/** Run by the systemd of the machine, or by that of the user. */
+export type ServiceScope = 'system' | 'user';
+
+/** A service of systemd. */
+export interface Service {
+    key: string;
+    unit: string;
+    scope: ServiceScope;
+    description: string;
+    state: ServiceState;
+    /** Why it failed, empty otherwise. */
+    result: string;
+    /** "enabled": started with the machine; "disabled", "static"... as systemd says. Empty: not known. */
+    enabled: string;
+    /** Its main process. */
+    pid: number | null;
+    /** Of all its processes, 100 is one core; null: not known. */
+    cpu: number | null;
+    memory: number | null;
+    /** By systemd itself, after it ended unexpectedly. */
+    restarts: number | null;
+    /** When it took its state, in seconds since 1970. */
+    since: number | null;
+}
+
 /** One mount, as df lists them. */
 export interface Mount {
     /** Unique: several file systems can be mounted on the same folder. */
@@ -162,4 +189,8 @@ export interface SystemReader {
     processes(aPerCore: boolean): Promise<ProcessSample[]>;
     connections(): Promise<Connection[]>;
     mounts(): Promise<Mount[]>;
+    /** null: this machine does not manage its services in a known way. */
+    services(): Promise<Service[] | null>;
+    /** A service was started or stopped from here: the next reading must see it. */
+    forgetServices(): void;
 }

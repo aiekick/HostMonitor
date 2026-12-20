@@ -58,6 +58,19 @@ export function formatAgo(aMilliseconds: number): string {
     return minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ${minutes % 60} min ago`;
 }
 
+/** How long something has lasted, in seconds: the largest unit that says something. */
+export function formatAge(aSeconds: number): string {
+    const seconds = Math.max(0, Math.floor(aSeconds));
+    if (seconds < 60) {
+        return `${seconds} s`;
+    }
+    if (seconds < 3600) {
+        return `${Math.floor(seconds / 60)} min`;
+    }
+    const hours = Math.floor(seconds / 3600);
+    return hours < 24 ? `${hours} h ${Math.floor(seconds / 60) % 60} min` : `${Math.floor(hours / 24)} d ${hours % 24} h`;
+}
+
 /** CPU time as htop: 0:07.42, then 1h23:45 from one hour on. */
 export function formatCpuTime(aSeconds: number): string {
     const hours = Math.floor(aSeconds / 3600);

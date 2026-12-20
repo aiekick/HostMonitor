@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.6 — 2026-12-20
+
+- **Services**, a new tab: the services of systemd, of the machine and of your user, with their state, CPU, memory, age and restarts. Those that failed come first, with the reason.
+- **Start, Restart, Stop** from their menu, in a terminal where `sudo` asks for your password. **Show Logs** follows their journal in an editor tab, and **Go to Process** leads to their main process.
+- Each list scrolls by itself, under its titles. The tiles, the tabs and the filter stay in place.
+- A list moves again as soon as a command of its menu is chosen; it could hold still for up to 20 seconds.
+
 ## 0.0.5 — 2026-12-20
 
 - **Tabs**: Processes, Connections and Disks, with the same gestures and one filter.

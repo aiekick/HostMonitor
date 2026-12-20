@@ -11,7 +11,7 @@ htop in an editor tab, with a real interface: the CPU, the memory, the network, 
 - **Clear at a glance**: four tiles, then one list per tab. The details open on a click.
 - **Back in time**: the last hour is recorded. Go back to any moment and see what was running then.
 - **By user, by core, as a tree**: the processes grouped the way you look for them.
-- **Connections and disks**: who listens, who is connected, what is full, each in its tab.
+- **Services, connections and disks**: what has failed, who listens, what is full, each in its tab.
 - **Ghosts**: a process that stops running on a core fades slowly instead of vanishing.
 - **Show Output**: follow what a process writes, live.
 - **Light**: it reads the kernel directly, for about 1% of a core with a hundred processes.
@@ -52,7 +52,7 @@ The history is a SQLite file of your user, on the monitored machine, in the fold
 
 ## The tabs
 
-**Processes**, **Connections** and **Disks** are three lists with the same gestures:
+**Processes**, **Services**, **Connections** and **Disks** are lists with the same gestures:
 
 - Click a column title to sort; click again to reverse.
 - One filter for all. Several words must all match; `pid:1234` finds a process and what belongs to it.
@@ -109,6 +109,20 @@ Linux keeps no copy of what a process writes, so it depends on where the output 
 
 A pipe or a terminal is never read: that would take the data from the program that waits for it. You only see the output of the processes your user may read: your own, or all of them as root.
 
+## The services
+
+![The services of systemd, the failed ones first](docs/demo_services.png)
+
+The services of systemd, those of the machine and those of your user (marked **user**): state, CPU, memory, since when, whether they start with the machine, restarts. Those that failed come first, with the reason.
+
+- **Show**: all, only those that run, or only those that failed. **Stopped** adds the services that are installed and do not run.
+- CPU and memory are those of all the processes of the service. The memory leaves out the files the system only keeps as a cache.
+- **Right click**: Show Logs, Go to Process, Start, Restart, Stop, Copy Name.
+
+**Start, Restart and Stop** run `systemctl` in a terminal of VS Code, with `sudo` for the services of the machine. You see the command and type your password there: Host Monitor never sees it. Stopping and restarting are confirmed first, with a warning for SSH and for the service this VS Code session runs under.
+
+**Show Logs** follows the journal in an editor tab. The logs of the services of the machine are only open to root and to the members of the groups `adm` and `systemd-journal`; for others, Host Monitor offers to read them with `sudo`.
+
 ## The connections
 
 ![The ports that listen, and the connections in use](docs/demo_connections.png)
@@ -149,7 +163,7 @@ The mounted file systems, as `df` lists them: space, inodes, reads and writes, t
 
 ## What it costs
 
-Host Monitor reads `/proc` and `/sys` itself and starts no process, except `journalctl` while a Show Output tab follows the journal. While the tab is hidden, it reads every 5 seconds, for the status bar and the history; with an empty status bar and no history, nothing is read at all. When several windows look at the same machine, one records for all.
+Host Monitor reads `/proc` and `/sys` itself. It only starts `systemctl`, every 2 seconds while the Services tab is open, and `journalctl` while a tab follows the journal. While the tab is hidden, it reads every 5 seconds, for the status bar and the history; with an empty status bar and no history, nothing is read at all. When several windows look at the same machine, one records for all.
 
 No telemetry: what it reads goes to your VS Code window and to the history file on the monitored machine, nowhere else.
 
@@ -157,6 +171,7 @@ No telemetry: what it reads goes to your VS Code window and to the history file 
 
 - In a container, the figures are those the container is given. Docker shows the CPU and the memory of the whole host, without the limits of the container. Temperatures are always those of the host.
 - The temperature needs a sensor the kernel knows (`coretemp`, `k10temp`...); most virtual machines have none.
+- Services need systemd: many containers have none, and the tab says so.
 - The connections are those of the network of VS Code: a container with its own network shows its own.
 - A user who is not in `/etc/passwd` (LDAP...) shows as a number.
 - The history has a hole where no window was open on the machine, and one sample every 5 seconds where none showed the monitor.

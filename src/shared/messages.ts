@@ -1,8 +1,9 @@
 import { CONNECTION_SHOWS, CONNECTION_SORTS, ConnectionShow, ConnectionSort } from '../core/connectionList';
 import { HistoryPoint } from '../core/history';
 import { ListUpdate } from '../core/listUpdate';
-import { Connection, HostInfo, MetricsSample, Mount, ProcessInfo, ProcessUsage } from '../core/model';
+import { Connection, HostInfo, MetricsSample, Mount, ProcessInfo, ProcessUsage, Service } from '../core/model';
 import { MOUNT_SORTS, MountSort } from '../core/mountList';
+import { SERVICE_SHOWS, SERVICE_SORTS, ServiceShow, ServiceSort } from '../core/serviceList';
 import { GroupKey, SortKey } from '../core/processList';
 import { RecordingRange, Snapshot } from '../core/recording';
 
@@ -32,12 +33,14 @@ export const GHOST_CHOICES = [0, 5, 15, 60, -1] as const;
 export type GhostChoice = typeof GHOST_CHOICES[number];
 export const UNTIL_CLEARED = -1;
 
-export const TABS = ['processes', 'connections', 'disks'] as const;
+export const TABS = ['processes', 'services', 'connections', 'disks'] as const;
 export type TabKey = typeof TABS[number];
 
 /** Columns of the other lists that can be hidden, in their order. */
 export const CONNECTION_COLUMNS = ['protocol', 'pid', 'user'] as const;
 export type ConnectionColumn = typeof CONNECTION_COLUMNS[number];
+export const SERVICE_COLUMNS = ['enabled', 'since', 'restarts', 'pid'] as const;
+export type ServiceColumn = typeof SERVICE_COLUMNS[number];
 export const MOUNT_COLUMNS = ['total', 'available', 'inodes', 'read', 'write', 'type', 'source', 'options'] as const;
 export type MountColumn = typeof MOUNT_COLUMNS[number];
 
@@ -52,6 +55,7 @@ export interface ListState<S extends string, C extends string> {
 export interface ViewState {
     tab: TabKey;
     connections: ListState<ConnectionSort, ConnectionColumn> & { show: ConnectionShow; closing: boolean };
+    services: ListState<ServiceSort, ServiceColumn> & { show: ServiceShow; stopped: boolean };
     disks: ListState<MountSort, MountColumn> & { all: boolean };
     /** The rest is about the processes, and the page. */
     sort: SortKey;
@@ -86,7 +90,9 @@ export type HostToPageMessage =
     | { type: 'settings'; settings: PageSettings }
     | { type: 'sample'; metrics: MetricsSample; processes: ProcessUpdate }
     /** The lists that have no history: they stay live. Only that of the open tab is sent. */
-    | { type: 'lists'; connections?: ListUpdate<Connection>; mounts?: ListUpdate<Mount> }
+    | { type: 'lists'; time: number; connections?: ListUpdate<Connection>; mounts?: ListUpdate<Mount>; services?: ListUpdate<Service>; servicesMissing?: boolean }
+    /** A command of the menu was chosen: it is closed, the list can move again. */
+    | { type: 'menuClosed' }
     /** From the menu of a row. */
     | { type: 'goToProcess'; pid: number }
     | { type: 'showConnections'; pid: number }
@@ -141,12 +147,18 @@ function toListState<S extends string, C extends string>(
 export function toViewState(aValue: unknown): ViewState {
     const value = record(aValue);
     const connections = record(value.connections);
+    const services = record(value.services);
     return {
         tab: oneOf(TABS, value.tab) ?? 'processes',
         connections: {
             ...toListState(value.connections, CONNECTION_SORTS, CONNECTION_COLUMNS, { sort: 'state', descending: false, columns: [...CONNECTION_COLUMNS] }),
             show: oneOf(CONNECTION_SHOWS, connections.show) ?? 'all',
             closing: connections.closing === true
+        },
+        services: {
+            ...toListState(value.services, SERVICE_SORTS, SERVICE_COLUMNS, { sort: 'state', descending: false, columns: [...SERVICE_COLUMNS] }),
+            show: oneOf(SERVICE_SHOWS, services.show) ?? 'all',
+            stopped: services.stopped === true
         },
         disks: {
             ...toListState(value.disks, MOUNT_SORTS, MOUNT_COLUMNS,

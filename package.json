@@ -2,7 +2,7 @@
     "name": "hmon",
     "displayName": "Host Monitor",
     "description": "A good-looking htop in an editor tab: CPU, memory, network, disks and processes of the Linux machine VS Code works on, local or remote. Go back in time to see what was running.",
-    "version": "0.0.5",
+    "version": "0.0.6",
     "publisher": "aiekick",
     "icon": "medias/icon.png",
     "galleryBanner": {
@@ -63,8 +63,28 @@
                 "title": "Show Connections"
             },
             {
-                "command": "hmon.connection.goToProcess",
+                "command": "hmon.goToProcess",
                 "title": "Go to Process"
+            },
+            {
+                "command": "hmon.service.showLogs",
+                "title": "Show Logs"
+            },
+            {
+                "command": "hmon.service.start",
+                "title": "Start"
+            },
+            {
+                "command": "hmon.service.stop",
+                "title": "Stop…"
+            },
+            {
+                "command": "hmon.service.restart",
+                "title": "Restart…"
+            },
+            {
+                "command": "hmon.service.copyName",
+                "title": "Copy Name"
             },
             {
                 "command": "hmon.connection.copyLocal",
@@ -126,7 +146,27 @@
                     "when": "false"
                 },
                 {
-                    "command": "hmon.connection.goToProcess",
+                    "command": "hmon.goToProcess",
+                    "when": "false"
+                },
+                {
+                    "command": "hmon.service.showLogs",
+                    "when": "false"
+                },
+                {
+                    "command": "hmon.service.start",
+                    "when": "false"
+                },
+                {
+                    "command": "hmon.service.stop",
+                    "when": "false"
+                },
+                {
+                    "command": "hmon.service.restart",
+                    "when": "false"
+                },
+                {
+                    "command": "hmon.service.copyName",
                     "when": "false"
                 },
                 {
@@ -185,9 +225,39 @@
                     "group": "0_output@2"
                 },
                 {
-                    "command": "hmon.connection.goToProcess",
+                    "command": "hmon.goToProcess",
                     "when": "webviewId == 'hmon.monitor' && webviewSection == 'connection' && hasProcess",
                     "group": "0_go@1"
+                },
+                {
+                    "command": "hmon.service.showLogs",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'service'",
+                    "group": "0_go@1"
+                },
+                {
+                    "command": "hmon.goToProcess",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'service' && hasProcess",
+                    "group": "0_go@2"
+                },
+                {
+                    "command": "hmon.service.start",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'service' && canStart",
+                    "group": "1_change@1"
+                },
+                {
+                    "command": "hmon.service.restart",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'service' && canRestart",
+                    "group": "1_change@2"
+                },
+                {
+                    "command": "hmon.service.stop",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'service' && canStop",
+                    "group": "1_change@3"
+                },
+                {
+                    "command": "hmon.service.copyName",
+                    "when": "webviewId == 'hmon.monitor' && webviewSection == 'service'",
+                    "group": "2_copy@1"
                 },
                 {
                     "command": "hmon.connection.copyLocal",

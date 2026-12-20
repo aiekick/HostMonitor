@@ -54,25 +54,21 @@ interface RowView<R, C> {
     context: string;
 }
 
-/** Height hidden by the bar at the bottom of the page. */
-let bottomInset = 0;
-
-export function setBottomInset(aHeight: number): void {
-    bottomInset = aHeight;
-}
-
 /**
  * The lists of the page: same look and same gestures for all. Titles that
- * sort, selection, keyboard, menu of VS Code. Only the rows on screen exist.
+ * sort, selection, keyboard, menu of VS Code. The table scrolls by itself,
+ * under its titles. Only the rows on screen exist.
  */
 export class VirtualTable<R extends { key: string }, C> {
-    public readonly head = element('div', 'table-head table-grid');
-    public readonly body = element('div', 'table-body');
+    /** What scrolls: the titles, which stay at its top, and the rows. */
+    public readonly root = element('div', 'table');
+    private readonly head = element('div', 'table-head table-grid');
     private readonly rowHost = element('div', 'table-rows');
     private readonly empty = element('div', 'empty dim');
     private readonly headers = new Map<string, HTMLElement>();
     private readonly pool: RowView<R, C>[] = [];
     private rows: readonly R[] = [];
+    private scrollTop = 0;
     private wanted: ReadonlySet<string> = new Set();
     private shown: ReadonlySet<string> = new Set();
     private selectedKey: string | null = null;
@@ -94,7 +90,7 @@ export class VirtualTable<R extends { key: string }, C> {
         this.rowHost.tabIndex = 0;
         this.rowHost.setAttribute('role', 'listbox');
         this.rowHost.setAttribute('aria-label', model.name);
-        this.body.append(this.rowHost, this.empty);
+        this.root.append(this.head, this.rowHost, this.empty);
 
         this.rowHost.addEventListener('click', aEvent => this.onClick(aEvent));
         this.rowHost.addEventListener('contextmenu', aEvent => this.onMenu(aEvent));
@@ -103,9 +99,19 @@ export class VirtualTable<R extends { key: string }, C> {
         document.addEventListener('pointermove', closeMenu);
         document.addEventListener('pointerdown', closeMenu);
         document.addEventListener('keydown', closeMenu);
-        window.addEventListener('scroll', () => this.render(), { passive: true });
-        window.addEventListener('resize', () => this.render());
+        this.root.addEventListener('scroll', () => {
+            this.scrollTop = this.root.scrollTop;
+            this.render();
+        }, { passive: true });
         new ResizeObserver(() => this.fitColumns()).observe(this.head);
+        new ResizeObserver(() => this.render()).observe(this.root);
+    }
+
+    /** To call once it is in the page: out of it, an element forgets where it was scrolled to. */
+    public show(): void {
+        this.render();
+        this.root.scrollTop = this.scrollTop;
+        this.render();
     }
 
     /** Key of the selected row. */
@@ -149,9 +155,9 @@ export class VirtualTable<R extends { key: string }, C> {
         if (!this.rowHost.isConnected) {
             return;
         }
-        const top = this.rowHost.getBoundingClientRect().top;
-        const first = Math.max(0, Math.floor(-top / ROW_HEIGHT) - MARGIN_ROWS);
-        const last = Math.min(this.rows.length, Math.ceil((window.innerHeight - top) / ROW_HEIGHT) + MARGIN_ROWS);
+        const { scrollTop, clientHeight } = this.root;
+        const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - MARGIN_ROWS);
+        const last = Math.min(this.rows.length, Math.ceil((scrollTop + clientHeight) / ROW_HEIGHT) + MARGIN_ROWS);
         const count = Math.max(0, last - first);
         while (this.pool.length < count) {
             const view = this.createRow();
@@ -286,7 +292,14 @@ export class VirtualTable<R extends { key: string }, C> {
     }
 
     private closeMenu(): void {
-        if (this.menuOpen && this.menuArmed) {
+        if (this.menuArmed) {
+            this.release();
+        }
+    }
+
+    /** The menu is closed: the list moves again. */
+    public release(): void {
+        if (this.menuOpen) {
             window.clearTimeout(this.menuTimer);
             this.menuOpen = false;
             this.model.released();
@@ -295,7 +308,7 @@ export class VirtualTable<R extends { key: string }, C> {
 
     private onKey(aEvent: KeyboardEvent): void {
         const index = this.rows.findIndex(aRow => aRow.key === this.selectedKey);
-        const page = Math.max(1, Math.floor(window.innerHeight / ROW_HEIGHT) - 4);
+        const page = Math.max(1, Math.floor(this.rowsHeight / ROW_HEIGHT) - 1);
         const moves: Record<string, number> = {
             ArrowDown: index + 1, ArrowUp: index < 0 ? 0 : index - 1, PageDown: index + page, PageUp: index - page,
             Home: 0, End: this.rows.length - 1
@@ -317,25 +330,36 @@ export class VirtualTable<R extends { key: string }, C> {
         aEvent.preventDefault();
     }
 
+    /** Height of the rows on screen, under the titles. */
+    private get rowsHeight(): number {
+        return this.root.clientHeight - this.head.offsetHeight;
+    }
+
     private scrollTo(aIndex: number): void {
-        const sticky = this.head.parentElement?.getBoundingClientRect().height ?? 0;
-        const top = this.rowHost.getBoundingClientRect().top + aIndex * ROW_HEIGHT;
-        if (top < sticky) {
-            window.scrollBy(0, top - sticky);
-        } else if (top + ROW_HEIGHT > window.innerHeight - bottomInset) {
-            window.scrollBy(0, top + ROW_HEIGHT - window.innerHeight + bottomInset);
+        const top = aIndex * ROW_HEIGHT;
+        if (top < this.root.scrollTop) {
+            this.root.scrollTop = top;
+        } else if (top + ROW_HEIGHT > this.root.scrollTop + this.rowsHeight) {
+            this.root.scrollTop = top + ROW_HEIGHT - this.rowsHeight;
         }
     }
 }
 
 /** A tab of the page. */
 export interface ListTab {
-    readonly table: Pick<VirtualTable<never, never>, 'head' | 'body' | 'render'>;
+    readonly table: Pick<VirtualTable<never, never>, 'root' | 'show' | 'release'>;
     /** Choices of this list, at the end of the toolbar. */
     readonly options: HTMLElement;
     /** "98 processes", or "3 of 98" when filtered. */
     readonly count: string;
     setFilter(aFilter: string): void;
+}
+
+/** A tint to find the busy ones without reading: light from 1%, full at one core. */
+export function setLoadTint(aCell: HTMLElement, aCpu: number): void {
+    aCell.style.backgroundColor = aCpu < 1
+        ? ''
+        : `color-mix(in srgb, var(--series-1) ${Math.round(Math.min(50, 5 + aCpu * 0.45))}%, transparent)`;
 }
 
 /** Text of a cell that may be cut: whole when pointed at. */

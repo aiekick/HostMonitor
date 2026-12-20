@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import * as vscode from 'vscode';
 import { ListSender } from '../core/listUpdate';
-import { Connection, Mount, ProcessInfo, ProcessSample } from '../core/model';
+import { Connection, Mount, ProcessInfo, ProcessSample, Service } from '../core/model';
 import { timelineDuration } from '../core/recording';
 import { HostToPageMessage, PageToHostMessage, ProcessUpdate, ViewState, isPageToHostMessage, toViewState } from '../shared/messages';
 import { Monitor, MonitorSample } from './monitor';
@@ -28,6 +28,8 @@ export class MonitorPanel implements vscode.Disposable {
     private processes = new Map<number, ProcessInfo>();
     private readonly connections = new ListSender<Connection>();
     private readonly mounts = new ListSender<Mount>();
+    private readonly services = new ListSender<Service>();
+    private knownServices: readonly Service[] = [];
     private readonly ended = new Map<string, ProcessInfo>();
     /** What the page already knows of each process, to send only the changes. */
     private sent = new Map<number, string>();
@@ -168,16 +170,28 @@ export class MonitorPanel implements vscode.Disposable {
         // The page keeps its lists, but they were not kept up to date
         this.connections.reset();
         this.mounts.reset();
+        this.services.reset();
         this.monitor.setNeeds({
             perCore: aView.tab === 'processes' && aView.group === 'core',
             connections: aView.tab === 'connections',
-            mounts: aView.tab === 'disks'
+            mounts: aView.tab === 'disks',
+            services: aView.tab === 'services'
         });
+    }
+
+    /** VS Code tells nobody when a menu closes, but a command of it was just run. */
+    public menuClosed(): void {
+        this.post({ type: 'menuClosed' });
     }
 
     /** From the menu of another list. */
     public goToProcess(aPid: number): void {
         this.post({ type: 'goToProcess', pid: aPid });
+    }
+
+    /** A service of the list: the commands only run on those this side has read. */
+    public service(aKey: string): Service | undefined {
+        return this.knownServices.find(aService => aService.key === aKey);
     }
 
     public showConnections(aPid: number): void {
@@ -189,13 +203,18 @@ export class MonitorPanel implements vscode.Disposable {
             // The first sample has just been recorded
             void this.initialize();
         }
-        const { connections, mounts } = aSample;
+        const { connections, mounts, services } = aSample;
+        if (services && services !== 'missing') {
+            this.knownServices = services;
+        }
         // Also while a past instant is shown: these lists have no past
-        if ((connections || mounts) && this.ready && !this.paused && this.panel?.visible) {
+        if ((connections || mounts || services) && this.ready && !this.paused && this.panel?.visible) {
             this.post({
                 type: 'lists',
+                time: aSample.metrics.time,
                 ...(connections ? { connections: this.connections.update(connections) } : {}),
-                ...(mounts ? { mounts: this.mounts.update(mounts) } : {})
+                ...(mounts ? { mounts: this.mounts.update(mounts) } : {}),
+                ...(services === 'missing' ? { servicesMissing: true } : services ? { services: this.services.update(services) } : {})
             });
         }
         if (aSample.processes && this.ready && !this.paused && !this.past && this.panel?.visible) {

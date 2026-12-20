@@ -1,9 +1,10 @@
 import * as vscode from 'vscode';
-import { ProcessInfo } from './core/model';
+import { ProcessInfo, Service } from './core/model';
 import { Monitor } from './host/monitor';
 import { OutputTerminals } from './host/outputTerminal';
 import { MonitorPanel } from './host/panel';
 import { signalProcess } from './host/processActions';
+import { ServiceAction, changeService, showServiceLogs } from './host/serviceActions';
 import { Recorder } from './host/recorder';
 import { StatusBar } from './host/statusBar';
 import { LinuxReader } from './linux/reader';
@@ -36,9 +37,16 @@ export function activate(aContext: vscode.ExtensionContext): void {
     const statusBar = new StatusBar(monitor);
     const outputs = new OutputTerminals();
 
+    /** A command of the menu of a row. */
+    const onRow = <T>(aCommand: string, aAction: (aRow: T | undefined) => unknown): vscode.Disposable =>
+        vscode.commands.registerCommand(aCommand, (aRow?: T) => {
+            panel.menuClosed();
+            return aAction(aRow);
+        });
+
     /** The menu of a process gives the values of its row (data-vscode-context). */
     const onProcess = (aCommand: string, aAction: (aInfo: ProcessInfo) => unknown): vscode.Disposable =>
-        vscode.commands.registerCommand(aCommand, (aRow?: { pid?: unknown; start?: unknown }) => {
+        onRow(aCommand, (aRow?: { pid?: unknown; start?: unknown }) => {
             const info = typeof aRow?.pid === 'number' && typeof aRow.start === 'number' ? panel.process(aRow.pid, aRow.start) : undefined;
             if (info) {
                 return aAction(info);
@@ -46,9 +54,20 @@ export function activate(aContext: vscode.ExtensionContext): void {
             return vscode.window.showInformationMessage('This process has already ended.');
         });
 
+    const onService = (aCommand: string, aAction: (aService: Service) => unknown): vscode.Disposable =>
+        onRow(aCommand, (aRow?: { service?: unknown }) => {
+            const service = typeof aRow?.service === 'string' ? panel.service(aRow.service) : undefined;
+            return service && aAction(service);
+        });
+    const changes = (aAction: ServiceAction) => async (aService: Service): Promise<void> => {
+        if (await changeService(aService, aAction)) {
+            monitor.servicesChanged();
+        }
+    };
+
     /** Copies a text the row gives itself. */
     const onCopy = (aCommand: string, aKey: string): vscode.Disposable =>
-        vscode.commands.registerCommand(aCommand, (aRow?: Record<string, unknown>) =>
+        onRow(aCommand, (aRow?: Record<string, unknown>) =>
             typeof aRow?.[aKey] === 'string' ? vscode.env.clipboard.writeText(aRow[aKey]) : undefined);
 
     aContext.subscriptions.push(
@@ -66,7 +85,12 @@ export function activate(aContext: vscode.ExtensionContext): void {
         }),
         onProcess('hmon.process.showOutput', aInfo => outputs.show(aInfo)),
         onProcess('hmon.process.showConnections', aInfo => panel.showConnections(aInfo.pid)),
-        vscode.commands.registerCommand('hmon.connection.goToProcess', (aRow?: { pid?: unknown }) => {
+        onService('hmon.service.showLogs', aService => showServiceLogs(aService, outputs)),
+        onService('hmon.service.start', changes('start')),
+        onService('hmon.service.stop', changes('stop')),
+        onService('hmon.service.restart', changes('restart')),
+        onCopy('hmon.service.copyName', 'name'),
+        onRow('hmon.goToProcess', (aRow?: { pid?: unknown }) => {
             if (typeof aRow?.pid === 'number') {
                 panel.goToProcess(aRow.pid);
             }

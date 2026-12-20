@@ -18,8 +18,18 @@ body {
     font-variant-numeric: tabular-nums;
 }
 
+/* The page holds still: only the list scrolls. In a very low tab, where the list would be too small, the page scrolls too */
 #app {
-    padding: 0 16px 16px;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    box-sizing: border-box;
+    padding: 0 16px 8px;
+    overflow-y: auto;
+}
+
+#app > * {
+    flex: none;
 }
 
 [hidden] {
@@ -480,7 +490,7 @@ button.action:disabled {
 /* ---- timeline ---- */
 
 .recording #app {
-    padding-bottom: 66px;
+    padding-bottom: 0;
 }
 
 .past .controls > span {
@@ -489,10 +499,9 @@ button.action:disabled {
 }
 
 .timeline {
-    position: fixed;
-    left: 0;
-    right: 0;
+    position: sticky;
     bottom: 0;
+    margin: 0 -16px;
     z-index: 4;
     display: flex;
     align-items: center;
@@ -614,7 +623,20 @@ button.action:disabled {
 /* ---- lists ---- */
 
 .lists {
+    display: flex;
+    flex-direction: column;
     margin-top: 14px;
+}
+
+#app > .lists {
+    flex: 1 0 230px;
+    min-height: 0;
+}
+
+.table {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
 }
 
 .tabs {
@@ -644,13 +666,6 @@ button.action:disabled {
     font-size: 0.92em;
     border: 1px solid var(--cursor);
     border-radius: 10px;
-}
-
-.sticky {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    background: var(--vscode-editor-background);
 }
 
 .toolbar {
@@ -744,7 +759,11 @@ input::placeholder {
 }
 
 .table-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
     height: 26px;
+    background: var(--vscode-editor-background);
     border-bottom: 1px solid var(--line);
 }
 
@@ -781,7 +800,8 @@ button.head-cell:hover:enabled {
 .column-trend,
 .column-user,
 .column-state,
-.column-type {
+.column-type,
+.column-enabled {
     padding-left: 8px;
 }
 
@@ -878,6 +898,7 @@ button.head-cell:hover:enabled {
 }
 
 .cell.column-command,
+.cell.column-service,
 .cell.column-path,
 .cell.column-local,
 .cell.column-percent {
@@ -900,6 +921,10 @@ button.head-cell:hover:enabled {
     color: var(--vscode-badge-foreground);
     background: var(--vscode-badge-background);
     border-radius: 8px;
+}
+
+.column-service .badge {
+    margin: 0 10px 0 0;
 }
 
 .column-percent .meter {

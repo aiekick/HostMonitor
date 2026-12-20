@@ -1,6 +1,6 @@
 import {
     CONNECTION_COLUMNS, ConnectionColumn, CpuMode, GHOST_CHOICES, MOUNT_COLUMNS, MountColumn, OPTIONAL_COLUMNS, OptionalColumn, PageSettings,
-    TabKey, UNTIL_CLEARED, ViewState
+    SERVICE_COLUMNS, ServiceColumn, TabKey, UNTIL_CLEARED, ViewState
 } from '../shared/messages';
 import { Segmented, element } from './dom';
 
@@ -8,6 +8,7 @@ const COLUMN_NAMES: Record<OptionalColumn, string> = {
     trend: 'CPU trend', share: 'Memory %', pid: 'PID', user: 'User', threads: 'Threads', state: 'State', time: 'CPU time'
 };
 const CONNECTION_COLUMN_NAMES: Record<ConnectionColumn, string> = { protocol: 'Protocol', pid: 'PID', user: 'User' };
+const SERVICE_COLUMN_NAMES: Record<ServiceColumn, string> = { enabled: 'At boot', since: 'Since', restarts: 'Restarts', pid: 'PID' };
 const MOUNT_COLUMN_NAMES: Record<MountColumn, string> = {
     total: 'Size', available: 'Available', inodes: 'Inodes used', read: 'Read', write: 'Written', type: 'Type', source: 'Device', options: 'Options'
 };
@@ -77,6 +78,7 @@ export class ViewMenu {
     private readonly processColumns: ColumnChoice<OptionalColumn>;
     private readonly connectionColumns: ColumnChoice<ConnectionColumn>;
     private readonly mountColumns: ColumnChoice<MountColumn>;
+    private readonly serviceColumns: ColumnChoice<ServiceColumn>;
     /** Choices about the processes, when their tab is open. */
     private readonly processChoices: HTMLElement;
     private view: ViewState | null = null;
@@ -94,6 +96,8 @@ export class ViewMenu {
             aColumns => this.view && aEvents.viewChanged({ connections: { ...this.view.connections, columns: aColumns } }));
         this.mountColumns = new ColumnChoice(MOUNT_COLUMNS, MOUNT_COLUMN_NAMES,
             aColumns => this.view && aEvents.viewChanged({ disks: { ...this.view.disks, columns: aColumns } }));
+        this.serviceColumns = new ColumnChoice(SERVICE_COLUMNS, SERVICE_COLUMN_NAMES,
+            aColumns => this.view && aEvents.viewChanged({ services: { ...this.view.services, columns: aColumns } }));
         this.kernelLabel = check(this.kernelBox, 'Kernel threads', () => aEvents.viewChanged({ kernelThreads: this.kernelBox.checked }));
         this.cpuMode = new Segmented<CpuMode>('CPU percentage', [
             ['core', 'One core', '100% is one core: a process busy on 4 cores shows 400%'],
@@ -118,7 +122,7 @@ export class ViewMenu {
         );
         this.panel.append(
             element('div', 'menu-title dim', 'Columns'),
-            this.processColumns.root, this.connectionColumns.root, this.mountColumns.root,
+            this.processColumns.root, this.serviceColumns.root, this.connectionColumns.root, this.mountColumns.root,
             this.processChoices,
             element('div', 'menu-title dim', 'Page'),
             line('Charts show', this.duration.root),
@@ -147,9 +151,11 @@ export class ViewMenu {
         this.processColumns.set(aView.columns);
         this.connectionColumns.set(aView.connections.columns);
         this.mountColumns.set(aView.disks.columns);
+        this.serviceColumns.set(aView.services.columns);
         const ofTab: [TabKey, HTMLElement][] = [
             ['processes', this.processColumns.root], ['processes', this.processChoices],
-            ['connections', this.connectionColumns.root], ['disks', this.mountColumns.root]
+            ['connections', this.connectionColumns.root], ['disks', this.mountColumns.root],
+            ['services', this.serviceColumns.root]
         ];
         ofTab.forEach(([aTab, aPart]) => {
             aPart.hidden = aTab !== aView.tab;

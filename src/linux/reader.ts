@@ -2,7 +2,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import {
     Connection, CpuSample, DiskOptions, DiskSample, HostInfo, MemorySample, MetricsSample, Mount, MountSample, NetworkSample, ProcessInfo,
-    ProcessSample, SystemReader
+    ProcessSample, Service, SystemReader
 } from '../core/model';
 import { delay, exists, forEachLimited, listDirectory, listDirectoryNow, readNumber, readSmallText, readText, realPath, yieldToOthers } from './files';
 import {
@@ -11,6 +11,7 @@ import {
     parsePasswd, parseProcessStat
 } from './parse';
 import { CpuSensors } from './sensors';
+import { ServiceReader } from './services';
 import { SocketReader } from './sockets';
 import { SpaceReader } from './space';
 
@@ -67,6 +68,7 @@ export class LinuxReader implements SystemReader {
     private readonly sourceNames = new Map<string, string>();
     private readonly space = new SpaceReader();
     private readonly sockets: SocketReader;
+    private readonly serviceReader = new ServiceReader();
     private mountsBefore: { at: number; disks: DiskCounters[] } | null = null;
     private known = new Map<number, KnownProcess>();
     private processesAt = -Infinity;
@@ -359,6 +361,14 @@ export class LinuxReader implements SystemReader {
                 write: device ? rate(old?.written, device.written, seconds) : null
             };
         }));
+    }
+
+    public services(): Promise<Service[] | null> {
+        return this.serviceReader.read();
+    }
+
+    public forgetServices(): void {
+        this.serviceReader.forget();
     }
 
     private async refreshUsers(): Promise<void> {

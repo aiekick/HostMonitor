@@ -162,14 +162,23 @@ export class FileFollower implements Follower {
     }
 }
 
-/** Follows what a process writes to the systemd journal, with journalctl: the journal has no other reader. */
+/** What a process writes to the journal, as it wrote it. -b: the same pid before the last boot was another process. */
+export function journalOfProcess(aPid: number): string[] {
+    return ['-b', '-o', 'cat', `_PID=${aPid}`];
+}
+
+/** The messages of a service, and those of systemd about it. */
+export function journalOfService(aUnit: string, aOfUser: boolean): string[] {
+    return [...(aOfUser ? ['--user'] : []), '-u', aUnit];
+}
+
+/** Follows messages of the systemd journal, with journalctl: the journal has no other reader. */
 export class JournalFollower implements Follower {
     private readonly child;
     private stopped = false;
 
-    public constructor(aPid: number, private readonly events: FollowEvents) {
-        // -b: the same pid before the last boot was another process
-        this.child = spawn('journalctl', ['-b', '-f', '-n', '1000', '-o', 'cat', `_PID=${aPid}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+    public constructor(aSelection: readonly string[], private readonly events: FollowEvents) {
+        this.child = spawn('journalctl', ['-f', '-n', '1000', ...aSelection], { stdio: ['ignore', 'pipe', 'pipe'] });
         this.child.stdout.setEncoding('utf8').on('data', (aText: string) => this.emit(() => this.events.data(aText)));
         this.child.stderr.setEncoding('utf8').on('data', (aText: string) => this.emit(() => this.events.notice(aText.trim())));
         this.child.on('error', aError => this.emit(() => this.events.notice(`journalctl: ${aError.message}`)));

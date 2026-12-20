@@ -9,7 +9,6 @@ import { ChartWindow, forgetColors } from './chart';
 import { DetailPane } from './details';
 import { element, setText } from './dom';
 import { Lists } from './lists';
-import { setBottomInset } from './table';
 import { TileBar } from './tiles';
 import { Timeline } from './timeline';
 import { ViewMenu } from './viewMenu';
@@ -177,7 +176,6 @@ window.addEventListener('message', (aEvent: MessageEvent<HostToPageMessage>) => 
             lists.processes.startAgain();
             timeline.setRecording(message.timeline, message.settings.historyHours * 3_600_000);
             details.setPickable(timeline.isShown);
-            setBottomInset(timeline.root.offsetHeight);
             // The player has its own pause
             pauseButton.hidden = timeline.isShown;
             document.body.classList.toggle('recording', timeline.isShown);
@@ -216,8 +214,11 @@ window.addEventListener('message', (aEvent: MessageEvent<HostToPageMessage>) => 
         }
         case 'lists':
             if (!paused) {
-                lists.updateLists(message.connections, message.mounts);
+                lists.updateLists(message, message.time);
             }
+            break;
+        case 'menuClosed':
+            lists.menuClosed();
             break;
         case 'goToProcess':
             lists.goToProcess(message.pid);

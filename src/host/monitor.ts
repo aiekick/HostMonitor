@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { HistoryPoint, pushHistory, toHistoryPoint } from '../core/history';
-import { Connection, HostInfo, MetricsSample, Mount, ProcessSample, SystemReader } from '../core/model';
+import { Connection, HostInfo, MetricsSample, Mount, ProcessSample, Service, SystemReader } from '../core/model';
 import { diskOptions, historyMs, pageSettings, statusItems } from './settings';
 
 /** Pace when no page is visible: for the status bar and the recording. */
@@ -15,6 +15,8 @@ export interface MonitorSample {
     /** null when their tab is not open. */
     connections: Connection[] | null;
     mounts: Mount[] | null;
+    /** 'missing': this machine has none to show. */
+    services: Service[] | 'missing' | null;
 }
 
 /** What the visible page shows, besides the machine and its processes. */
@@ -22,6 +24,7 @@ export interface PageNeeds {
     perCore: boolean;
     connections: boolean;
     mounts: boolean;
+    services: boolean;
 }
 
 /**
@@ -34,7 +37,7 @@ export class Monitor implements vscode.Disposable {
     public readonly onDidSample = this.sampled.event;
     private hostInfo: Promise<HostInfo> | null = null;
     private watched = false;
-    private needs: PageNeeds = { perCore: false, connections: false, mounts: false };
+    private needs: PageNeeds = { perCore: false, connections: false, mounts: false, services: false };
     private timer: NodeJS.Timeout | undefined;
     private reading = false;
     private disposed = false;
@@ -65,6 +68,12 @@ export class Monitor implements vscode.Disposable {
                 this.restart();
             }
         }
+    }
+
+    /** A service was started or stopped from the page. */
+    public servicesChanged(): void {
+        this.reader.forgetServices();
+        this.restart();
     }
 
     /** Reads now, then at the pace of the current settings. */
@@ -100,15 +109,16 @@ export class Monitor implements vscode.Disposable {
         const recording = historyMs() > 0;
         try {
             const { perCore } = this.needs;
-            const [metrics, processes, connections, mounts] = await Promise.all([
+            const [metrics, processes, connections, mounts, services] = await Promise.all([
                 this.reader.metrics(diskOptions()),
                 watched || recording ? this.reader.processes(perCore || recording) : null,
                 watched && this.needs.connections ? this.reader.connections() : null,
-                watched && this.needs.mounts ? this.reader.mounts() : null
+                watched && this.needs.mounts ? this.reader.mounts() : null,
+                watched && this.needs.services ? this.reader.services().then(aServices => aServices ?? 'missing' as const) : null
             ]);
             if (!this.disposed) {
                 pushHistory(this.history, toHistoryPoint(metrics), MEMORY_MS);
-                this.sampled.fire({ metrics: metrics, processes: processes, connections: connections, mounts: mounts });
+                this.sampled.fire({ metrics: metrics, processes: processes, connections: connections, mounts: mounts, services: services });
             }
         } catch (aError) {
             this.report(aError instanceof Error ? aError.stack ?? aError.message : String(aError));

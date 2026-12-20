@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
-import { ProcessInfo } from '../core/model';
-import { FileFollower, FollowEvents, Follower, JournalFollower } from '../linux/follow';
+import { ProcessInfo, Service } from '../core/model';
+import { serviceName } from '../core/serviceList';
+import { FileFollower, FollowEvents, Follower, JournalFollower, journalOfProcess, journalOfService } from '../linux/follow';
 import { readText } from '../linux/files';
 import { OutputFinder, OutputTarget, ProcessOutput, describeTarget } from '../linux/output';
 import { parseProcessStat } from '../linux/parse';
@@ -22,17 +23,58 @@ function sameTarget(aLeft: OutputTarget, aRight: OutputTarget): boolean {
 }
 
 /** A read-only terminal: VS Code gives it the colors, the search and the links. */
-class OutputView implements vscode.Pseudoterminal {
+abstract class FollowView implements vscode.Pseudoterminal {
     private readonly written = new vscode.EventEmitter<string>();
     public readonly onDidWrite = this.written.event;
-    private readonly followers: Follower[] = [];
-    private timer: NodeJS.Timeout | undefined;
-    private closed = false;
-    /** Stream written last, when the two go to different places. */
-    private current = '';
+    protected readonly followers: Follower[] = [];
+    protected closed = false;
     private atLineStart = true;
 
-    public constructor(private readonly info: ProcessInfo, private readonly output: ProcessOutput) {}
+    public abstract open(): void;
+
+    public close(): void {
+        this.closed = true;
+        this.followers.forEach(aFollower => aFollower.dispose());
+        this.written.dispose();
+    }
+
+    protected write(aText: string): void {
+        if (this.closed || aText === '') {
+            return;
+        }
+        this.atLineStart = aText.endsWith('\n');
+        this.written.fire(aText.replace(/\r?\n/g, '\r\n'));
+    }
+
+    protected notice(aText: string): void {
+        this.write(`${this.atLineStart ? '' : '\n'}\x1b[0;2m${aText}\x1b[0m\n`);
+    }
+}
+
+/** The messages of a service. They go on when it restarts. */
+class ServiceLogView extends FollowView {
+    public constructor(private readonly service: Service) {
+        super();
+    }
+
+    public open(): void {
+        this.notice(`The last messages of ${this.service.unit}, then the new ones.`);
+        this.followers.push(new JournalFollower(journalOfService(this.service.unit, this.service.scope === 'user'), {
+            data: aText => this.write(aText),
+            notice: aText => this.notice(aText)
+        }));
+    }
+}
+
+/** What a process writes. */
+class OutputView extends FollowView {
+    private timer: NodeJS.Timeout | undefined;
+    /** Stream written last, when the two go to different places. */
+    private current = '';
+
+    public constructor(private readonly info: ProcessInfo, private readonly output: ProcessOutput) {
+        super();
+    }
 
     public open(): void {
         const { stdout, stderr } = this.output;
@@ -49,11 +91,9 @@ class OutputView implements vscode.Pseudoterminal {
         this.watch();
     }
 
-    public close(): void {
-        this.closed = true;
+    public override close(): void {
         clearTimeout(this.timer);
-        this.followers.forEach(aFollower => aFollower.dispose());
-        this.written.dispose();
+        super.close();
     }
 
     private follow(aTarget: OutputTarget, aLabel: string): void {
@@ -70,7 +110,7 @@ class OutputView implements vscode.Pseudoterminal {
         if (aTarget.kind === 'file') {
             this.followers.push(new FileFollower(aTarget.path, events));
         } else if (aTarget.kind === 'journal') {
-            this.followers.push(new JournalFollower(this.info.pid, events));
+            this.followers.push(new JournalFollower(journalOfProcess(this.info.pid), events));
         }
     }
 
@@ -87,21 +127,9 @@ class OutputView implements vscode.Pseudoterminal {
             this.notice('The process has ended.');
         })(), ALIVE_INTERVAL_MS);
     }
-
-    private write(aText: string): void {
-        if (this.closed || aText === '') {
-            return;
-        }
-        this.atLineStart = aText.endsWith('\n');
-        this.written.fire(aText.replace(/\r?\n/g, '\r\n'));
-    }
-
-    private notice(aText: string): void {
-        this.write(`${this.atLineStart ? '' : '\n'}\x1b[0;2m${aText}\x1b[0m\n`);
-    }
 }
 
-/** Shows what processes write, each in an editor tab. */
+/** Shows what processes and services write, each in an editor tab. */
 export class OutputTerminals implements vscode.Disposable {
     private readonly finder = new OutputFinder();
     private readonly terminals = new Map<string, vscode.Terminal>();
@@ -145,14 +173,28 @@ export class OutputTerminals implements vscode.Disposable {
             made.show();
             return;
         }
+        this.create(key, label, new OutputView(aInfo, output));
+    }
+
+    /** The journal of a service, when this user may read it. */
+    public showLogs(aService: Service): void {
+        const known = this.terminals.get(aService.key);
+        if (known) {
+            known.show();
+        } else {
+            this.create(aService.key, `${serviceName(aService.unit)} logs`, new ServiceLogView(aService));
+        }
+    }
+
+    private create(aKey: string, aName: string, aView: FollowView): void {
         const terminal = vscode.window.createTerminal({
-            name: label,
-            pty: new OutputView(aInfo, output),
+            name: aName,
+            pty: aView,
             iconPath: new vscode.ThemeIcon('output'),
             location: vscode.TerminalLocation.Editor,
             isTransient: true
         });
-        this.terminals.set(key, terminal);
+        this.terminals.set(aKey, terminal);
         terminal.show();
     }
 }

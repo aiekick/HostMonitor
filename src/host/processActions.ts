@@ -14,7 +14,7 @@ async function readStat(aPid: number): Promise<ReturnType<typeof parseProcessSta
 }
 
 /** The extension host or one of its parents: ending it closes this VS Code session. */
-async function runsThisSession(aPid: number): Promise<boolean> {
+export async function runsThisSession(aPid: number): Promise<boolean> {
     let pid = process.pid;
     // The depth is bounded in case the parents change while they are followed
     for (let depth = 0; depth < 64 && pid > 1; depth++) {
