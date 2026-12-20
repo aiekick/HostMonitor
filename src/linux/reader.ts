@@ -376,6 +376,8 @@ export class LinuxReader implements SystemReader {
         }
 
         const known = new Map<number, KnownProcess>();
+        // Not there at the last reading: born since, and all its CPU was used since
+        const lastReading = this.known.size > 0 ? this.processesAt : null;
         const samples: ProcessSample[] = [];
         const toDescribe: KnownProcess[] = [];
         for (const { stat, at } of stats) {
@@ -386,8 +388,8 @@ export class LinuxReader implements SystemReader {
                     pid: stat.pid, start: stat.start, ppid: stat.ppid, user: '', name: stat.comm, command: '', kernel: stat.kernel
                 },
                 comm: '',
-                ticks: stat.ticks,
-                at: at,
+                ticks: lastReading === null ? stat.ticks : 0,
+                at: lastReading ?? at,
                 reading: false,
                 threads: null
             };

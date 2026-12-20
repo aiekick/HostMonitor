@@ -8,6 +8,7 @@ body {
     /* Kept for the alerts */
     --warning: var(--vscode-charts-orange, #d18616);
     --critical: var(--vscode-charts-red, #f14c4c);
+    --cursor: var(--vscode-focusBorder, #0078d4);
     --track: color-mix(in srgb, var(--vscode-foreground) 12%, transparent);
     padding: 0;
     margin: 0;
@@ -467,6 +468,149 @@ button.action:disabled {
     border-radius: 2px;
 }
 
+.tooltip-hint {
+    margin-top: 3px;
+    font-size: 0.9em;
+}
+
+.pickable {
+    cursor: crosshair;
+}
+
+/* ---- timeline ---- */
+
+.recording #app {
+    padding-bottom: 66px;
+}
+
+.past .controls > span {
+    color: var(--vscode-foreground);
+    font-weight: 600;
+}
+
+.timeline {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 50px;
+    box-sizing: border-box;
+    padding: 0 16px;
+    white-space: nowrap;
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+}
+
+/* The page shows the past: it must be seen at once */
+.timeline.past {
+    border-top: 2px solid var(--cursor);
+}
+
+.player {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.player select {
+    margin-left: 6px;
+}
+
+.player-button {
+    width: 28px;
+    height: 28px;
+    border-radius: 4px;
+}
+
+.player-button svg {
+    display: block;
+    width: 16px;
+    height: 16px;
+    margin: auto;
+    fill: currentColor;
+}
+
+.player-button:hover:enabled {
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.player-button[aria-pressed="true"] {
+    color: var(--vscode-button-foreground);
+    background: var(--vscode-button-background);
+}
+
+.player-button:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.timeline-track {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 60px;
+    height: 32px;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--vscode-foreground) 5%, transparent);
+    border-radius: 4px;
+}
+
+/* The curve and its cursor are drawn under it: the slider only gives its gestures */
+.timeline-track input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.timeline-track:focus-within {
+    outline: 1px solid var(--vscode-focusBorder);
+}
+
+.timeline-label {
+    min-width: 92px;
+}
+
+.past .timeline-label {
+    font-weight: 600;
+}
+
+.live-button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 10px;
+    color: var(--ink-dim);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+}
+
+.live-button:hover {
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ink-dim);
+}
+
+.live-button[aria-pressed="true"] {
+    color: var(--vscode-foreground);
+}
+
+.live-button[aria-pressed="true"] .live-dot {
+    background: var(--critical);
+}
+
 /* ---- processes ---- */
 
 .processes {
@@ -791,6 +935,13 @@ body:not(.loaded) #app {
     .side {
         border-left: none;
         border-top: 1px solid var(--line);
+    }
+}
+
+@media (max-width: 760px) {
+    .timeline > .dim,
+    .player select {
+        display: none;
     }
 }
 

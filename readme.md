@@ -23,7 +23,24 @@ Four tiles sum the machine up: CPU, memory, network, disks. **Click a tile** to 
 - **Network**: received and sent, in total and per interface. Bridges, tunnels and containers are listed but not added to the total: their traffic already passes through a physical interface.
 - **Disks**: read and written, and the space used by each file system. Virtual and network file systems are hidden by default.
 
-Point at a chart to read a value and its time. An orange dot or bar means 80% full, a red one 92%. The colors are those of your theme. **Pause** freezes the whole page to read it at ease.
+Point at a chart to read a value and its time. An orange dot or bar means 80% full, a red one 92%. The colors are those of your theme. The pause button freezes the whole page to read it at ease.
+
+## Going back in time
+
+![A past moment: what ran on each core then](docs/demo_history.png)
+
+The last hour is recorded, also while the monitor is closed. The bar at the bottom plays it like a video:
+
+- **Click a large chart**, or drag on the bar: the whole page shows that moment. Tiles, cores, processes with their command lines, sort, filter, groups and ghosts work as usual.
+- **Buttons**: play backward, previous sample, pause or play, next sample, speed (1× to 60×).
+- **Live** goes back to the present.
+- **Keyboard**: ← and → for one sample, space to pause or play, Escape for the present.
+
+The charts can show up to 24 h: over 10 minutes, each point is the highest value of its interval, so a short peak still shows, and a click on it leads to its moment.
+
+**View > Keep history** sets how long the past is kept: 15 min, 1 h, 6 h, 24 h, or Off. Any other number of hours can be set in the settings.
+
+The history is a SQLite file of your user, on the monitored machine, in the folder VS Code gives to the extension. An hour takes some megabytes. **It holds the command lines of the processes, which sometimes contain passwords**: only your user can read it, and what expires is erased from the file. **Host Monitor: Clear History** deletes it at once; **Off** deletes it and stops recording.
 
 ## The processes
 
@@ -53,7 +70,7 @@ A program with several threads can be under several cores at once. Linux moves t
 - **Columns**: CPU trend, memory %, PID, user, threads, state, CPU time.
 - **100% of CPU is**: one core (a process busy on 4 cores shows 400%) or all cores together. Under **Group by: Core**, it is always the core.
 - **By core, keep ghosts**: off, 5 s, 15 s, 1 min, or until cleared.
-- **Kernel threads**, the time span of the charts and the refresh interval.
+- **Kernel threads**, the time span of the charts, the refresh interval and how long the history is kept.
 
 The page opens as you left it.
 
@@ -77,7 +94,8 @@ A pipe or a terminal is never read: that would take the data from the program th
 | Setting | Default | |
 | --- | --- | --- |
 | `hmon.refreshInterval` | `1` | Seconds between two refreshes (0.5 to 60) |
-| `hmon.chartDuration` | `120` | Time span of the charts, in seconds: 60, 120, 300 or 600 |
+| `hmon.chartDuration` | `120` | Time span of the charts, in seconds: 60, 120, 300, 600, 3600, 21600 or 86400 |
+| `hmon.history.hours` | `1` | Hours of history to keep, up to 24. `0`: nothing is recorded |
 | `hmon.animations` | `true` | Scroll the charts smoothly |
 | `hmon.processes.cpuMode` | `core` | `core` or `machine`: what 100% means for a process |
 | `hmon.disks.showVirtual` | `false` | List the virtual file systems (tmpfs, squashfs...) |
@@ -87,7 +105,7 @@ A pipe or a terminal is never read: that would take the data from the program th
 
 ## What it costs
 
-Host Monitor reads `/proc` and `/sys` itself and starts no process, except `journalctl` while a Show Output tab follows the journal. While the tab is hidden or paused, only the status bar is refreshed, every 5 seconds; with an empty status bar, nothing is read at all.
+Host Monitor reads `/proc` and `/sys` itself and starts no process, except `journalctl` while a Show Output tab follows the journal. While the tab is hidden, it reads every 5 seconds, for the status bar and the history; with an empty status bar and no history, nothing is read at all. When several windows look at the same machine, one records for all.
 
 No telemetry: what it reads goes to your VS Code window and nowhere else.
 
@@ -96,6 +114,7 @@ No telemetry: what it reads goes to your VS Code window and nowhere else.
 - In a container, the figures are those the container is given. Docker shows the CPU and the memory of the whole host, without the limits of the container. Temperatures are always those of the host.
 - The temperature needs a sensor the kernel knows (`coretemp`, `k10temp`...); most virtual machines have none.
 - A user who is not in `/etc/passwd` (LDAP...) shows as a number.
+- The history has a hole where no window was open on the machine, and one sample every 5 seconds where none showed the monitor.
 - No GPU.
 
 ## Development
@@ -104,4 +123,5 @@ No telemetry: what it reads goes to your VS Code window and nowhere else.
 - `npm run check`: types. `npm test`: tests.
 - `npm run package`: builds the `.vsix`.
 - The images of this page (`docs/`) show an invented machine.
+- SQLite is [node-sqlite3-wasm](https://github.com/tndrle/node-sqlite3-wasm), the same file for every platform (`third-party.md`).
 - `src/core` knows nothing of the OS nor of VS Code. A new OS is a new `SystemReader` (`src/core/model.ts`), next to `src/linux`.

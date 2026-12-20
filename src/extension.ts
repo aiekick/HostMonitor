@@ -4,6 +4,7 @@ import { Monitor } from './host/monitor';
 import { OutputTerminals } from './host/outputTerminal';
 import { MonitorPanel } from './host/panel';
 import { signalProcess } from './host/processActions';
+import { Recorder } from './host/recorder';
 import { StatusBar } from './host/statusBar';
 import { LinuxReader } from './linux/reader';
 
@@ -30,7 +31,8 @@ export function activate(aContext: vscode.ExtensionContext): void {
         }
     };
     const monitor = new Monitor(new LinuxReader(undefined, log), log);
-    const panel = new MonitorPanel(aContext, monitor);
+    const recorder = new Recorder(aContext.globalStorageUri.fsPath, log);
+    const panel = new MonitorPanel(aContext, monitor, recorder);
     const statusBar = new StatusBar(monitor);
     const outputs = new OutputTerminals();
 
@@ -47,10 +49,16 @@ export function activate(aContext: vscode.ExtensionContext): void {
     aContext.subscriptions.push(
         output,
         monitor,
+        recorder,
+        monitor.onDidSample(aSample => recorder.add(aSample)),
         panel,
         statusBar,
         outputs,
         vscode.commands.registerCommand('hmon.open', () => panel.open()),
+        vscode.commands.registerCommand('hmon.clearHistory', () => {
+            recorder.clear();
+            panel.historyCleared();
+        }),
         onProcess('hmon.process.showOutput', aInfo => outputs.show(aInfo)),
         onProcess('hmon.process.terminate', aInfo => signalProcess(aInfo, 'SIGTERM')),
         onProcess('hmon.process.kill', aInfo => signalProcess(aInfo, 'SIGKILL')),
@@ -62,6 +70,7 @@ export function activate(aContext: vscode.ExtensionContext): void {
         vscode.workspace.onDidChangeConfiguration(aEvent => {
             if (aEvent.affectsConfiguration('hmon')) {
                 statusBar.recreate();
+                recorder.settingsChanged();
                 panel.settingsChanged();
                 monitor.restart();
             }

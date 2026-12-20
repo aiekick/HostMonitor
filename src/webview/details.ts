@@ -36,15 +36,19 @@ abstract class Detail {
     private readonly chart: TimeChart;
     private readonly scale = element('span', 'plot-scale dim');
 
-    protected constructor(private readonly key: TileKey) {
+    protected constructor(private readonly key: TileKey, aPick: (aTime: number) => void) {
         const { title, series, scale, format } = RESOURCES[key];
         const plot = element('div', 'plot', this.head, this.scale);
         this.root = element('section', `detail detail-${key}`, plot, this.side);
         this.root.setAttribute('aria-label', title);
-        this.chart = new TimeChart(plot, { series: series, scale: scale, format: format, headroom: 0.3, lineWidth: 2 });
+        this.chart = new TimeChart(plot, { series: series, scale: scale, format: format, headroom: 0.3, lineWidth: 2, pick: aPick });
     }
 
     public abstract update(aMetrics: MetricsSample): void;
+
+    public setPickable(aPickable: boolean): void {
+        this.chart.setPickable(aPickable);
+    }
 
     public draw(aWindow: ChartWindow): void {
         this.chart.draw(aWindow);
@@ -74,8 +78,8 @@ class CpuDetail extends Detail {
     private stolen = false;
     private coresDrawnAt = 0;
 
-    public constructor() {
-        super('cpu');
+    public constructor(aPick: (aTime: number) => void) {
+        super('cpu', aPick);
         this.head.append(this.facts.root);
         this.side.append(this.list);
     }
@@ -144,8 +148,8 @@ class MemoryDetail extends Detail {
     private readonly swapMeter = new Meter('Swap used');
     private readonly swap = element('div', 'row', element('div', 'row-head', element('span', '', 'Swap'), this.swapText), this.swapMeter.root);
 
-    public constructor() {
-        super('memory');
+    public constructor(aPick: (aTime: number) => void) {
+        super('memory', aPick);
         this.head.append(this.summary);
         this.side.append(
             element('div', 'stack', this.parts.used.bar, this.parts.cache.bar, this.parts.free.bar),
@@ -222,8 +226,8 @@ class NetworkDetail extends Detail {
     private readonly rates = new RatePair('received', 'sent');
     private readonly interfaces: RowView[] = [];
 
-    public constructor() {
-        super('network');
+    public constructor(aPick: (aTime: number) => void) {
+        super('network', aPick);
         this.head.append(this.rates.root);
     }
 
@@ -253,8 +257,8 @@ class DiskDetail extends Detail {
     private readonly rates = new RatePair('read', 'written');
     private readonly mounts: RowView[] = [];
 
-    public constructor() {
-        super('disks');
+    public constructor(aPick: (aTime: number) => void) {
+        super('disks', aPick);
         this.head.append(this.rates.root);
     }
 
@@ -284,14 +288,20 @@ class DiskDetail extends Detail {
 /** The details of one tile at a time, the others are not even updated. */
 export class DetailPane {
     public readonly root = element('div', 'details');
-    private readonly details: Record<TileKey, Detail> = {
-        cpu: new CpuDetail(), memory: new MemoryDetail(), network: new NetworkDetail(), disks: new DiskDetail()
-    };
+    private readonly details: Record<TileKey, Detail>;
     private open: TileKey | null = null;
     private last: MetricsSample | null = null;
 
-    public constructor() {
+    /** aPick: a moment is clicked on a chart. */
+    public constructor(aPick: (aTime: number) => void) {
+        this.details = {
+            cpu: new CpuDetail(aPick), memory: new MemoryDetail(aPick), network: new NetworkDetail(aPick), disks: new DiskDetail(aPick)
+        };
         this.root.hidden = true;
+    }
+
+    public setPickable(aPickable: boolean): void {
+        Object.values(this.details).forEach(aDetail => aDetail.setPickable(aPickable));
     }
 
     public setOpen(aOpen: TileKey | null): void {

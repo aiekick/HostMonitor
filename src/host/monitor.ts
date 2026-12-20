@@ -1,20 +1,22 @@
 import * as vscode from 'vscode';
 import { HistoryPoint, pushHistory, toHistoryPoint } from '../core/history';
 import { HostInfo, MetricsSample, ProcessSample, SystemReader } from '../core/model';
-import { diskOptions, pageSettings, statusItems } from './settings';
+import { diskOptions, historyMs, pageSettings, statusItems } from './settings';
 
-/** Pace when only the status bar reads the values. */
+/** Pace when no page is visible: for the status bar and the recording. */
 const BACKGROUND_INTERVAL_MS = 5000;
+/** Kept in memory, for the charts without a recording. */
+const MEMORY_MS = 600_000;
 
 export interface MonitorSample {
     metrics: MetricsSample;
-    /** null when no page shows them. */
+    /** null when nothing needs them. */
     processes: ProcessSample[] | null;
 }
 
 /**
  * Reads the machine at the pace someone looks at it: the refresh interval
- * for a visible page, slower for the status bar alone, not at all otherwise.
+ * for a visible page, slower for the status bar or the recording, not at all otherwise.
  */
 export class Monitor implements vscode.Disposable {
     public readonly history: HistoryPoint[] = [];
@@ -74,7 +76,7 @@ export class Monitor implements vscode.Disposable {
         if (this.watched) {
             return pageSettings().refreshInterval * 1000;
         }
-        return statusItems().length > 0 ? Math.max(BACKGROUND_INTERVAL_MS, pageSettings().refreshInterval * 1000) : null;
+        return statusItems().length > 0 || historyMs() > 0 ? Math.max(BACKGROUND_INTERVAL_MS, pageSettings().refreshInterval * 1000) : null;
     }
 
     private async tick(): Promise<void> {
@@ -85,13 +87,14 @@ export class Monitor implements vscode.Disposable {
         this.reading = true;
         const startedAt = performance.now();
         const watched = this.watched;
+        const recording = historyMs() > 0;
         try {
             const [metrics, processes] = await Promise.all([
                 this.reader.metrics(diskOptions()),
-                watched ? this.reader.processes(this.perCore) : null
+                watched || recording ? this.reader.processes(this.perCore || recording) : null
             ]);
             if (!this.disposed) {
-                pushHistory(this.history, toHistoryPoint(metrics));
+                pushHistory(this.history, toHistoryPoint(metrics), MEMORY_MS);
                 this.sampled.fire({ metrics: metrics, processes: processes });
             }
         } catch (aError) {
@@ -100,7 +103,7 @@ export class Monitor implements vscode.Disposable {
         this.reading = false;
         const interval = this.interval();
         if (!this.disposed && interval !== null) {
-            // Opened during a reading without the processes: read again at once
+            // Opened during a slow reading: read again at once
             const wait = this.watched && !watched ? 0 : Math.max(50, interval - (performance.now() - startedAt));
             this.timer = setTimeout(() => void this.tick(), wait);
         }

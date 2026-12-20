@@ -18,10 +18,20 @@ function numberSetting(aKey: string, aDefault: number, aMinimum: number, aMaximu
 export function pageSettings(): PageSettings {
     return {
         refreshInterval: numberSetting('refreshInterval', 1, 0.5, 60),
-        chartDuration: numberSetting('chartDuration', 120, 30, 600),
+        chartDuration: numberSetting('chartDuration', 120, 30, 86_400),
         animations: configuration().get<unknown>('animations') !== false,
-        cpuMode: configuration().get<unknown>('processes.cpuMode') === 'machine' ? 'machine' : 'core'
+        cpuMode: configuration().get<unknown>('processes.cpuMode') === 'machine' ? 'machine' : 'core',
+        historyHours: historyHours()
     };
+}
+
+function historyHours(): number {
+    return numberSetting('history.hours', 1, 0, 24);
+}
+
+/** How long the past is kept, 0 for not at all. */
+export function historyMs(): number {
+    return historyHours() * 3_600_000;
 }
 
 export function diskOptions(): DiskOptions {
@@ -40,7 +50,7 @@ export function statusAlignment(): vscode.StatusBarAlignment {
     return configuration().get<unknown>('statusBar.alignment') === 'left' ? vscode.StatusBarAlignment.Left : vscode.StatusBarAlignment.Right;
 }
 
-const PAGE_KEYS = { refreshInterval: 'refreshInterval', chartDuration: 'chartDuration', cpuMode: 'processes.cpuMode' } as const;
+const PAGE_KEYS = { refreshInterval: 'refreshInterval', chartDuration: 'chartDuration', cpuMode: 'processes.cpuMode', historyHours: 'history.hours' } as const;
 
 /** A choice made in the page. Written where the setting is already set, else in the user settings. */
 export async function setPageSetting(aKey: keyof typeof PAGE_KEYS, aValue: number | string): Promise<void> {

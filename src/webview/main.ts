@@ -3,12 +3,14 @@
 
 import { formatUptime } from '../core/format';
 import { HistoryPoint, pushHistory, toHistoryPoint } from '../core/history';
+import { RecordingRange, Snapshot } from '../core/recording';
 import { HostToPageMessage, PageSettings, PageToHostMessage, ViewState, toViewState } from '../shared/messages';
 import { ChartWindow, forgetColors } from './chart';
 import { DetailPane } from './details';
 import { element, setText } from './dom';
 import { ProcessTable } from './processes';
 import { TileBar } from './tiles';
+import { Timeline } from './timeline';
 import { ViewMenu } from './viewMenu';
 
 declare function acquireVsCodeApi(): { postMessage(aMessage: PageToHostMessage): void };
@@ -16,7 +18,7 @@ const vscodeApi = acquireVsCodeApi();
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-let settings: PageSettings = { refreshInterval: 1, chartDuration: 120, animations: true, cpuMode: 'core' };
+let settings: PageSettings = { refreshInterval: 1, chartDuration: 120, animations: true, cpuMode: 'core', historyHours: 0 };
 let view: ViewState = toViewState(undefined);
 let history: HistoryPoint[] = [];
 let paused = false;
@@ -26,11 +28,15 @@ let receivedAt = 0;
 /** Time at the right edge of the charts, on the clock of the machine. */
 let chartEnd = 0;
 let lastFrame = 0;
+/** A past instant is shown, or asked for. */
+let past = false;
+let cursor: number | null = null;
+let askingHistory = false;
 
 /** Drawing again before the charts have moved by a third of a pixel would show nothing new. */
 function frameInterval(): number {
     const chartWidth = (view.openTile ? 700 : 200) * (window.devicePixelRatio || 1);
-    return Math.min(250, Math.max(1000 / 30, settings.chartDuration * 1000 / chartWidth / 3));
+    return Math.min(1000, Math.max(1000 / 30, settings.chartDuration * 1000 / chartWidth / 3));
 }
 
 // ---- page ----
@@ -39,7 +45,14 @@ const uptime = element('span', 'dim');
 const pausedAt = element('span', 'dim');
 const pauseButton = element('button', 'action', 'Pause');
 const tiles = new TileBar(aKey => changeView({ openTile: view.openTile === aKey ? null : aKey }));
-const details = new DetailPane();
+const timeline = new Timeline({
+    seek: aTime => {
+        past = true;
+        vscodeApi.postMessage({ type: 'seek', time: aTime });
+    },
+    live: () => vscodeApi.postMessage({ type: 'live' })
+});
+const details = new DetailPane(aTime => timeline.seek(aTime));
 const table = new ProcessTable({
     viewChanged: changeView,
     terminate: aInfo => vscodeApi.postMessage({ type: 'terminate', pid: aInfo.pid, start: aInfo.start })
@@ -53,7 +66,8 @@ app.append(
     element('header', '', element('div', 'host', hostName, uptime), element('div', 'controls', pausedAt, pauseButton, menu.root)),
     tiles.root,
     details.root,
-    table.root
+    table.root,
+    timeline.root
 );
 
 pauseButton.title = 'Freeze the page to read it; the status bar goes on';
@@ -62,10 +76,18 @@ pauseButton.addEventListener('click', () => {
     vscodeApi.postMessage({ type: 'setPaused', paused: paused });
 });
 
+/** Where the page is in time, beside the name of the machine. */
+function showMoment(): void {
+    const moment = past ? timeline.describe() : null;
+    setText(pausedAt, moment ?? (paused && sampleTime > 0 ? `Paused at ${new Date(sampleTime).toLocaleTimeString()}` : ''));
+    document.body.classList.toggle('past', moment !== null);
+}
+window.setInterval(showMoment, 1000);
+
 function setPaused(aPaused: boolean): void {
     paused = aPaused;
     setText(pauseButton, aPaused ? 'Resume' : 'Pause');
-    setText(pausedAt, aPaused && sampleTime > 0 ? `Paused at ${new Date(sampleTime).toLocaleTimeString()}` : '');
+    showMoment();
 }
 
 /** Every choice about the page comes here: it is applied everywhere, and kept by the host. */
@@ -92,7 +114,7 @@ function applySettings(aSettings: PageSettings): void {
 
 // ---- charts ----
 function animating(): boolean {
-    return settings.animations && !reducedMotion.matches && !paused && history.length > 0;
+    return settings.animations && !reducedMotion.matches && !paused && !past && history.length > 0;
 }
 
 function drawCharts(aAnimated: boolean): void {
@@ -100,7 +122,7 @@ function drawCharts(aAnimated: boolean): void {
     if (!last) {
         return;
     }
-    if (!settings.animations || reducedMotion.matches || chartEnd === 0) {
+    if (!past && (!settings.animations || reducedMotion.matches || chartEnd === 0)) {
         chartEnd = last.time;
     }
     const chartWindow: ChartWindow = {
@@ -108,8 +130,9 @@ function drawCharts(aAnimated: boolean): void {
         end: chartEnd,
         duration: settings.chartDuration * 1000,
         // The background pace (5 s) is joined too
-        maxGap: Math.max(12_000, settings.refreshInterval * 3000),
-        animated: aAnimated
+        maxGap: Math.max(12_000, settings.refreshInterval * 3000, settings.chartDuration * 5),
+        animated: aAnimated,
+        cursor: cursor
     };
     tiles.draw(chartWindow);
     details.draw(chartWindow);
@@ -146,6 +169,15 @@ window.addEventListener('message', (aEvent: MessageEvent<HostToPageMessage>) => 
             history = message.history.slice();
             receivedAt = performance.now();
             chartEnd = 0;
+            past = false;
+            cursor = null;
+            table.startAgain();
+            timeline.setRecording(message.timeline, message.settings.historyHours * 3_600_000);
+            details.setPickable(timeline.isShown);
+            table.bottomInset = timeline.root.offsetHeight;
+            // The player has its own pause
+            pauseButton.hidden = timeline.isShown;
+            document.body.classList.toggle('recording', timeline.isShown);
             sampleTime = history[history.length - 1]?.time ?? 0;
             setPaused(message.paused);
             setText(hostName, info.hostname || 'Host Monitor');
@@ -159,10 +191,12 @@ window.addEventListener('message', (aEvent: MessageEvent<HostToPageMessage>) => 
             break;
         case 'sample': {
             const { metrics, processes } = message;
-            if (paused) {
+            if (paused || past) {
                 break;
             }
-            pushHistory(history, toHistoryPoint(metrics));
+            const point = toHistoryPoint(metrics);
+            pushHistory(history, point, settings.chartDuration * 1000);
+            timeline.addLive(point);
             receivedAt = performance.now();
             sampleTime = metrics.time;
             tiles.update(metrics);
@@ -176,7 +210,72 @@ window.addEventListener('message', (aEvent: MessageEvent<HostToPageMessage>) => 
             document.body.classList.add('loaded');
             break;
         }
+        case 'snapshot':
+            // Back to the present before the answer came: too late
+            if (!past) {
+                break;
+            }
+            if (message.snapshot && message.range) {
+                showSnapshot(message.snapshot, message.range);
+            } else {
+                timeline.goLive();
+            }
+            break;
+        case 'history':
+            askingHistory = false;
+            if (past) {
+                history = message.points;
+                chartEnd = message.end;
+                drawCharts(false);
+                followCursor(history[history.length - 1]?.time ?? message.end);
+            }
+            break;
     }
+});
+
+function showSnapshot(aSnapshot: Snapshot, aRange: RecordingRange): void {
+    const { metrics } = aSnapshot;
+    cursor = metrics.time;
+    timeline.setPast(metrics.time, aSnapshot.previous, aSnapshot.next, aRange);
+    tiles.update(metrics);
+    details.update(metrics);
+    table.showPast(aSnapshot);
+    setText(uptime, metrics.uptime === null ? '' : `up ${formatUptime(metrics.uptime)}`);
+    showMoment();
+    followCursor(aRange.to);
+    drawCharts(false);
+}
+
+/** Out of the charts, the moment shown takes them with it. */
+function followCursor(aLast: number): void {
+    const duration = settings.chartDuration * 1000;
+    if (cursor !== null && !askingHistory && (cursor > chartEnd || cursor < chartEnd - duration)) {
+        askingHistory = true;
+        vscodeApi.postMessage({ type: 'getHistory', end: Math.min(aLast, Math.round(cursor + duration / 2)) });
+    }
+}
+
+document.addEventListener('keydown', aEvent => {
+    const { target } = aEvent;
+    if (!timeline.isShown || aEvent.ctrlKey || aEvent.metaKey || aEvent.altKey) {
+        return;
+    }
+    const onSlider = target instanceof HTMLInputElement && target.type === 'range';
+    // Elsewhere these keys write, choose or fold, and the space bar presses a button
+    const taken = aEvent.key === ' ' ? 'input, select, button, .table-rows' : 'input, select, .table-rows';
+    if (!onSlider && aEvent.key !== 'Escape' && target instanceof Element && target.closest(taken)) {
+        return;
+    }
+    if (aEvent.key === 'ArrowLeft' || aEvent.key === 'ArrowRight') {
+        timeline.step(aEvent.key === 'ArrowLeft' ? -1 : 1);
+    } else if (aEvent.key === ' ') {
+        timeline.toggle();
+    } else if (aEvent.key === 'Escape' && past) {
+        timeline.goLive();
+    } else {
+        return;
+    }
+    aEvent.preventDefault();
 });
 
 // VS Code changes the classes and the variables of the page with the theme

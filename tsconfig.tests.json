@@ -9,5 +9,5 @@
         "outDir": "out-tests",
         "rootDir": "."
     },
-    "include": ["src/core/**/*.ts", "src/shared/**/*.ts", "src/linux/**/*.ts", "tests/**/*.ts"]
+    "include": ["src/core/**/*.ts", "src/shared/**/*.ts", "src/linux/**/*.ts", "src/store/**/*.ts", "tests/**/*.ts"]
 }

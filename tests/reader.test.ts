@@ -103,10 +103,10 @@ test('processes: usage, user, command, and a pid used again', async () => {
     machine.process(100, 1010);
     const [busy] = await reader.processes(false);
     assert.ok(busy.usage.cpu > 0);
-    // Another process took the pid: its past is not that of the first
-    machine.process(100, 5000, 99);
+    // Another process took the pid: it was born since, and has used its whole time since
+    machine.process(100, 20, 99);
     const [other] = await reader.processes(false);
-    assert.equal(other.usage.cpu, 0);
+    assert.ok(other.usage.cpu > 0);
     assert.equal(other.info.start, 99);
     fs.rmSync(path.join(machine.roots.proc, '100'), { recursive: true });
     assert.deepEqual(await reader.processes(false), []);

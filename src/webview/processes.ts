@@ -1,9 +1,10 @@
 import { formatBytes, formatCpuTime, formatProcessCpu } from '../core/format';
 import { CoreGhosts } from '../core/coreGhosts';
-import { CoreSample, ProcessInfo } from '../core/model';
+import { CoreSample, ProcessInfo, ProcessUsage } from '../core/model';
 import {
     GroupKey, GroupRow, ListRow, ProcessEntry, ProcessRow, SortKey, commandArguments, defaultDescending, listProcesses
 } from '../core/processList';
+import { Snapshot } from '../core/recording';
 import { CpuMode, OptionalColumn, ProcessUpdate, UNTIL_CLEARED, ViewState } from '../shared/messages';
 import { Segmented, element, setText, setTitle } from './dom';
 
@@ -87,6 +88,11 @@ export class ProcessTable {
     private menuOpen = false;
     private menuArmed = false;
     private narrow = false;
+    private startsAgain = false;
+    /** The past instant shown, null when live. */
+    private past: Snapshot | null = null;
+    /** Height hidden by the bar at the bottom of the page. */
+    public bottomInset = 0;
 
     private readonly count = element('span', 'count dim');
     private readonly search = element('input');
@@ -176,6 +182,51 @@ export class ProcessTable {
         for (const column of COLUMNS) {
             this.root.classList.toggle(`no-${column.key}`, !shown.includes(column));
         }
+        if (this.past) {
+            // The ghosts of that moment, if they were not asked for until now
+            this.showPast(this.past);
+        } else {
+            this.rebuild();
+        }
+    }
+
+    /** The live samples start again. What is shown stays until the first one, rather than an empty list. */
+    public startAgain(): void {
+        this.past = null;
+        this.startsAgain = true;
+    }
+
+    private clear(): void {
+        this.startsAgain = false;
+        this.past = null;
+        this.processes.clear();
+        this.ghosts.reset();
+    }
+
+    /** Shows a recorded instant, with the ghosts and the trends it had. */
+    public showPast(aSnapshot: Snapshot): void {
+        this.clear();
+        this.past = aSnapshot;
+        const { metrics } = aSnapshot;
+        this.cores = metrics.cpu?.cores ?? [];
+        this.memoryTotal = metrics.memory?.total ?? 0;
+        const infos = new Map(aSnapshot.infos.map(aInfo => [aInfo.pid, aInfo]));
+        const entries = (aUsages: readonly ProcessUsage[]): ProcessEntry[] => aUsages.flatMap(aUsage => {
+            const info = infos.get(aUsage.pid);
+            return info ? [{ info: info, usage: aUsage }] : [];
+        });
+        const before = aSnapshot.before.slice(1 - TREND_POINTS).map(aFrame => new Map(aFrame.usages.map(aUsage => [aUsage.pid, aUsage.cpu])));
+        for (const { info, usage } of entries(aSnapshot.usages)) {
+            this.processes.set(info.pid, {
+                info: info, usage: usage, trend: [...before.map(aFrame => aFrame.get(info.pid) ?? 0), usage.cpu]
+            });
+        }
+        if (this.view?.group === 'core') {
+            for (const frame of aSnapshot.before) {
+                this.ghosts.update(entries(frame.usages), frame.time, this.keepMs(), this.selected);
+            }
+            this.ghosts.update(this.processes.values(), metrics.time, this.keepMs(), this.selected);
+        }
         this.rebuild();
     }
 
@@ -186,6 +237,9 @@ export class ProcessTable {
 
     /** aTime: that of the sample, on the clock of the machine. */
     public update(aUpdate: ProcessUpdate, aTime: number, aCores: CoreSample[], aMemoryTotal: number): void {
+        if (this.startsAgain) {
+            this.clear();
+        }
         this.cores = aCores;
         this.memoryTotal = aMemoryTotal;
         const infos = new Map(aUpdate.infos.map(aInfo => [aInfo.pid, aInfo]));
@@ -537,8 +591,8 @@ export class ProcessTable {
         const top = this.rowHost.getBoundingClientRect().top + aIndex * ROW_HEIGHT;
         if (top < sticky) {
             window.scrollBy(0, top - sticky);
-        } else if (top + ROW_HEIGHT > window.innerHeight) {
-            window.scrollBy(0, top + ROW_HEIGHT - window.innerHeight);
+        } else if (top + ROW_HEIGHT > window.innerHeight - this.bottomInset) {
+            window.scrollBy(0, top + ROW_HEIGHT - window.innerHeight + this.bottomInset);
         }
     }
 }

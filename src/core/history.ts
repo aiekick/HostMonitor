@@ -12,8 +12,12 @@ export interface HistoryPoint {
     write: number | null;
 }
 
-/** The longest chart duration, plus a margin for the point that leaves the chart. */
-export const HISTORY_MS = 600_000 + 15_000;
+/** Points a chart draws at most: over a longer time, several samples make one point. */
+const MAXIMUM_POINTS = 600;
+/** Up to that duration every sample is drawn. */
+const FULL_DETAIL_MS = 600_000;
+/** For the point that leaves the chart. */
+const MARGIN_MS = 15_000;
 
 export function percentOf(aPart: number, aTotal: number): number {
     return aTotal > 0 ? Math.min(100, Math.max(0, aPart * 100 / aTotal)) : 0;
@@ -32,14 +36,44 @@ export function toHistoryPoint(aSample: MetricsSample): HistoryPoint {
     };
 }
 
-/** Adds a point and drops those that left the longest chart. A clock set back restarts the history. */
-export function pushHistory(aHistory: HistoryPoint[], aPoint: HistoryPoint): void {
+/** Time one point of a chart stands for; 0: each sample is a point. */
+export function bucketMs(aDuration: number): number {
+    return aDuration <= FULL_DETAIL_MS ? 0 : Math.ceil(aDuration / MAXIMUM_POINTS);
+}
+
+function highest(aLeft: number | null, aRight: number | null): number | null {
+    return aLeft === null ? aRight : aRight === null ? aLeft : Math.max(aLeft, aRight);
+}
+
+/** One point for two: the highest values, because a peak is what is looked for. Its time is that of the busiest processor. */
+export function mergePoints(aLeft: HistoryPoint, aRight: HistoryPoint): HistoryPoint {
+    const busiest = (aRight.cpu ?? -1) > (aLeft.cpu ?? -1) ? aRight : aLeft;
+    return {
+        time: busiest.time,
+        cpu: busiest.cpu,
+        cores: busiest.cores,
+        memory: highest(aLeft.memory, aRight.memory),
+        rx: highest(aLeft.rx, aRight.rx),
+        tx: highest(aLeft.tx, aRight.tx),
+        read: highest(aLeft.read, aRight.read),
+        write: highest(aLeft.write, aRight.write)
+    };
+}
+
+/** Adds a point to a chart of that duration (ms), and drops those that left it. A clock set back restarts the history. */
+export function pushHistory(aHistory: HistoryPoint[], aPoint: HistoryPoint, aDuration: number): void {
     const last = aHistory[aHistory.length - 1];
-    if (last && aPoint.time <= last.time) {
+    const bucket = bucketMs(aDuration);
+    const sameBucket = last !== undefined && bucket > 0 && Math.floor(last.time / bucket) === Math.floor(aPoint.time / bucket);
+    if (last && aPoint.time <= last.time && !sameBucket) {
         aHistory.length = 0;
     }
-    aHistory.push(aPoint);
-    const oldest = aPoint.time - HISTORY_MS;
+    if (last && sameBucket) {
+        aHistory[aHistory.length - 1] = mergePoints(last, aPoint);
+    } else {
+        aHistory.push(aPoint);
+    }
+    const oldest = aPoint.time - aDuration - MARGIN_MS - bucket;
     let expired = 0;
     while (aHistory[expired].time < oldest) {
         expired++;

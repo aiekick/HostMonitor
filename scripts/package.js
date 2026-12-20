@@ -149,6 +149,7 @@ const filesToInclude = [
     ['readme.md', 'readme.md'],
     ['changelog.md', 'changelog.md'],
     ['LICENSE', 'LICENSE.txt'],
+    ['third-party.md', 'third-party.md'],
 ];
 
 // Folders to include

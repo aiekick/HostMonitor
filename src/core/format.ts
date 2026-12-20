@@ -48,6 +48,16 @@ export function formatUptime(aSeconds: number): string {
     return `${minutes} min`;
 }
 
+/** Time since a moment, in ms. */
+export function formatAgo(aMilliseconds: number): string {
+    const seconds = Math.max(0, Math.round(aMilliseconds / 1000));
+    if (seconds < 60) {
+        return `${seconds} s ago`;
+    }
+    const minutes = Math.floor(seconds / 60);
+    return minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ${minutes % 60} min ago`;
+}
+
 /** CPU time as htop: 0:07.42, then 1h23:45 from one hour on. */
 export function formatCpuTime(aSeconds: number): string {
     const hours = Math.floor(aSeconds / 3600);

@@ -2,7 +2,7 @@
     "name": "hmon",
     "displayName": "Host Monitor",
     "description": "A good-looking htop in an editor tab: CPU, memory, network, disks and processes of the Linux machine VS Code works on, local or remote.",
-    "version": "0.0.3",
+    "version": "0.0.4",
     "publisher": "aiekick",
     "icon": "medias/icon.png",
     "galleryBanner": {
@@ -48,6 +48,11 @@
                 "title": "Settings",
                 "category": "Host Monitor",
                 "icon": "$(gear)"
+            },
+            {
+                "command": "hmon.clearHistory",
+                "title": "Clear History",
+                "category": "Host Monitor"
             },
             {
                 "command": "hmon.process.showOutput",
@@ -137,15 +142,25 @@
                     "minimum": 0.5,
                     "maximum": 60,
                     "order": 1,
-                    "description": "Seconds between two refreshes of the open monitor. When it is hidden, only the status bar is refreshed, every 5 seconds at most."
+                    "description": "Seconds between two refreshes of the open monitor. When it is hidden, the status bar and the history go on, every 5 seconds at most."
                 },
                 "hmon.chartDuration": {
                     "type": "number",
-                    "enum": [60, 120, 300, 600],
-                    "enumItemLabels": ["1 minute", "2 minutes", "5 minutes", "10 minutes"],
+                    "enum": [
+                        60,
+                        120,
+                        300,
+                        600
+                    ],
+                    "enumItemLabels": [
+                        "1 minute",
+                        "2 minutes",
+                        "5 minutes",
+                        "10 minutes"
+                    ],
                     "default": 120,
                     "order": 2,
-                    "description": "Time span of the charts, in seconds."
+                    "description": "Time span of the charts, in seconds. Beyond 10 minutes, the past comes from the history."
                 },
                 "hmon.animations": {
                     "type": "boolean",
@@ -153,9 +168,20 @@
                     "order": 3,
                     "description": "Scroll the charts smoothly between two refreshes."
                 },
+                "hmon.history.hours": {
+                    "type": "number",
+                    "default": 1,
+                    "minimum": 0,
+                    "maximum": 24,
+                    "order": 3.5,
+                    "markdownDescription": "Hours of history to keep, to go back in time with the timeline. `0`: nothing is recorded, and what was is deleted. The history is a file of your user on the monitored machine; it holds the command lines of the processes. It is also recorded while the monitor is closed."
+                },
                 "hmon.processes.cpuMode": {
                     "type": "string",
-                    "enum": ["core", "machine"],
+                    "enum": [
+                        "core",
+                        "machine"
+                    ],
                     "enumDescriptions": [
                         "100% is one core: a process busy on 4 cores shows 400%.",
                         "100% is the whole machine, all cores together."
@@ -180,16 +206,29 @@
                     "type": "array",
                     "items": {
                         "type": "string",
-                        "enum": ["cpu", "memory", "temperature", "load", "network", "disk"]
+                        "enum": [
+                            "cpu",
+                            "memory",
+                            "temperature",
+                            "load",
+                            "network",
+                            "disk"
+                        ]
                     },
                     "uniqueItems": true,
-                    "default": ["cpu", "memory"],
+                    "default": [
+                        "cpu",
+                        "memory"
+                    ],
                     "order": 7,
                     "description": "What the status bar shows, in this order. Empty: nothing."
                 },
                 "hmon.statusBar.alignment": {
                     "type": "string",
-                    "enum": ["left", "right"],
+                    "enum": [
+                        "left",
+                        "right"
+                    ],
                     "default": "right",
                     "order": 8,
                     "description": "Side of the status bar."
@@ -209,6 +248,7 @@
         "@types/node": "^20.0.0",
         "@types/vscode": "~1.90.0",
         "esbuild": "^0.28.1",
+        "node-sqlite3-wasm": "^0.9.0",
         "typescript": "^5.9.3"
     }
 }

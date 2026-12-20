@@ -1,6 +1,7 @@
 import { HistoryPoint } from '../core/history';
 import { HostInfo, MetricsSample, ProcessInfo, ProcessUsage } from '../core/model';
 import { GroupKey, SortKey } from '../core/processList';
+import { RecordingRange, Snapshot } from '../core/recording';
 
 export type CpuMode = 'core' | 'machine';
 
@@ -12,6 +13,8 @@ export interface PageSettings {
     chartDuration: number;
     animations: boolean;
     cpuMode: CpuMode;
+    /** 0: nothing is recorded. */
+    historyHours: number;
 }
 
 /** Columns that can be hidden, in their order. The name, the CPU and the memory always show. */
@@ -54,18 +57,29 @@ export type HostToPageMessage =
         view: ViewState;
         history: HistoryPoint[];
         paused: boolean;
+        /** What the timeline shows, null when nothing is recorded. */
+        timeline: { range: RecordingRange; points: HistoryPoint[] } | null;
     }
     | { type: 'settings'; settings: PageSettings }
-    | { type: 'sample'; metrics: MetricsSample; processes: ProcessUpdate };
+    | { type: 'sample'; metrics: MetricsSample; processes: ProcessUpdate }
+    /** Answer to 'seek'. range: the recording goes on meanwhile. */
+    | { type: 'snapshot'; snapshot: Snapshot | null; range: RecordingRange | null }
+    /** Answer to 'getHistory'. */
+    | { type: 'history'; end: number; points: HistoryPoint[] };
 
 export type PageToHostMessage =
     | { type: 'ready' }
-    | { type: 'setSetting'; key: 'refreshInterval' | 'chartDuration' | 'cpuMode'; value: number | string }
+    | { type: 'setSetting'; key: 'refreshInterval' | 'chartDuration' | 'cpuMode' | 'historyHours'; value: number | string }
     | { type: 'setView'; view: ViewState }
     | { type: 'setPaused'; paused: boolean }
+    /** Shows a past instant; the live samples stop until 'live'. */
+    | { type: 'seek'; time: number }
+    | { type: 'live' }
+    /** Points of the charts up to a time. */
+    | { type: 'getHistory'; end: number }
     | { type: 'terminate'; pid: number; start: number };
 
-const PAGE_MESSAGES = new Set(['ready', 'setSetting', 'setView', 'setPaused', 'terminate']);
+const PAGE_MESSAGES = new Set(['ready', 'setSetting', 'setView', 'setPaused', 'seek', 'live', 'getHistory', 'terminate']);
 
 export function isPageToHostMessage(aValue: unknown): aValue is PageToHostMessage {
     return typeof aValue === 'object' && aValue !== null && PAGE_MESSAGES.has((aValue as { type?: unknown }).type as string);

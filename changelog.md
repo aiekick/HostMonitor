@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.4 — 2026-12-20
+
+- **History**: the last hour is recorded, also while the monitor is closed. Click a large chart, or use the new bar at the bottom, and the whole page shows that moment: tiles, cores and processes.
+- **Player bar**: slider over the CPU curve, play backward and forward (1× to 60×), one sample at a time, pause, and Live. It replaces the Pause button.
+- **Keep history** (View menu, `hmon.history.hours`): 15 min, 1 h, 6 h, 24 h, or Off, which deletes what was recorded. New command **Clear History**.
+- Charts over 1 h, 6 h and 24 h.
+- A process that has just started shows its CPU from its first sample; it showed 0% until the second, so the shortest ones went unseen.
+
 ## 0.0.3 — 2026-12-20
 
 A clearer page, with the details on demand.

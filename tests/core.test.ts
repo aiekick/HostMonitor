@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CoreGhosts } from '../src/core/coreGhosts';
 import { formatBytes, formatCpuTime, formatFrequency, formatProcessCpu, formatUptime, niceRateMax } from '../src/core/format';
-import { HISTORY_MS, HistoryPoint, nearestPoint, percentOf, pushHistory } from '../src/core/history';
+import { HistoryPoint, bucketMs, nearestPoint, percentOf, pushHistory } from '../src/core/history';
 import { GroupRow, ListOptions, ListRow, ProcessEntry, ProcessRow, commandArguments, listProcesses } from '../src/core/processList';
 import { isPageToHostMessage, toViewState } from '../src/shared/messages';
 
@@ -46,12 +46,26 @@ function point(aTime: number): HistoryPoint {
 
 test('history: old points leave, a clock set back restarts it', () => {
     const history: HistoryPoint[] = [];
-    pushHistory(history, point(1000));
-    pushHistory(history, point(2000));
-    pushHistory(history, point(1500 + HISTORY_MS));
-    assert.deepEqual(history.map(aPoint => aPoint.time), [2000, 1500 + HISTORY_MS]);
-    pushHistory(history, point(10));
+    const push = (aTime: number): void => pushHistory(history, point(aTime), 600_000);
+    push(1000);
+    push(2000);
+    push(616_500);
+    assert.deepEqual(history.map(aPoint => aPoint.time), [2000, 616_500]);
+    push(10);
     assert.deepEqual(history.map(aPoint => aPoint.time), [10]);
+});
+
+test('a long history keeps the peaks in few points', () => {
+    const history: HistoryPoint[] = [];
+    const day = 86_400_000;
+    assert.equal(bucketMs(600_000), 0);
+    for (let time = 0; time < day; time += 5000) {
+        pushHistory(history, { ...point(time), cpu: time === 7_205_000 ? 99 : 1, rx: time === 7_210_000 ? 77 : 0 }, day);
+    }
+    assert.ok(history.length <= 601, String(history.length));
+    const peak = history.filter(aPoint => aPoint.cpu === 99);
+    // Its time leads to the moment of the peak
+    assert.deepEqual(peak.map(aPoint => [aPoint.time, aPoint.rx]), [[7_205_000, 77]]);
 });
 
 test('nearest point', () => {

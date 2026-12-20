@@ -1,9 +1,19 @@
+const fs = require('fs');
+const path = require('path');
 const esbuild = require('esbuild');
 
 const production = process.argv.includes('--production');
 const watch = process.argv.includes('--watch');
 
+/** SQLite is loaded from the folder of the bundle. */
+function copySqlite() {
+    const source = path.dirname(require.resolve('node-sqlite3-wasm'));
+    fs.mkdirSync('out', { recursive: true });
+    fs.copyFileSync(path.join(source, 'node-sqlite3-wasm.wasm'), 'out/node-sqlite3-wasm.wasm');
+}
+
 async function main() {
+    copySqlite();
     // Extension host (Node) context
     const extensionContext = await esbuild.context({
         entryPoints: ['src/extension.ts'],

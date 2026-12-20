@@ -17,6 +17,8 @@ export interface ChartOptions {
     /** Part of the height left empty above the highest value. */
     headroom: number;
     lineWidth: number;
+    /** Called with the time of the sample that is clicked. */
+    pick?(aTime: number): void;
 }
 
 /** What every chart of the page shows: the same points over the same time. */
@@ -28,6 +30,8 @@ export interface ChartWindow {
     /** Two points further apart are not joined: nothing was measured in between. */
     maxGap: number;
     animated: boolean;
+    /** The instant the page shows, when it is a past one. */
+    cursor: number | null;
 }
 
 interface Position {
@@ -55,7 +59,7 @@ export function forgetColors(): void {
 class Tooltip {
     private readonly root = element('div', 'tooltip');
 
-    public show(aTime: number, aRows: { color: string; label: string; value: string }[], aX: number, aY: number): void {
+    public show(aTime: number, aRows: { color: string; label: string; value: string }[], aHint: string, aX: number, aY: number): void {
         if (!this.root.isConnected) {
             document.body.append(this.root);
         }
@@ -65,7 +69,8 @@ class Tooltip {
                 const key = element('span', 'tooltip-key');
                 key.style.background = aRow.color;
                 return element('div', 'tooltip-row', key, element('strong', '', aRow.value), element('span', 'dim', aRow.label));
-            })
+            }),
+            ...(aHint === '' ? [] : [element('div', 'tooltip-hint dim', aHint)])
         );
         this.root.hidden = false;
         const { width, height } = this.root.getBoundingClientRect();
@@ -125,6 +130,7 @@ export class TimeChart {
     private height = 0;
     private top = 0;
     private targetTop = 0;
+    private pickable = false;
     private pointer: { x: number; clientX: number; clientY: number } | null = null;
 
     public constructor(private readonly host: HTMLElement, private readonly options: ChartOptions) {
@@ -136,11 +142,23 @@ export class TimeChart {
             this.pointer = { x: aEvent.clientX - this.canvas.getBoundingClientRect().left, clientX: aEvent.clientX, clientY: aEvent.clientY };
             this.redraw();
         });
+        host.addEventListener('click', aEvent => {
+            const point = this.pointAt(aEvent.clientX - this.canvas.getBoundingClientRect().left);
+            if (point && this.pickable) {
+                options.pick?.(point.time);
+            }
+        });
         host.addEventListener('pointerleave', () => {
             this.pointer = null;
             tooltip.hide();
             this.redraw();
         });
+    }
+
+    /** Whether a click does something now: without a recording there is nowhere to go. */
+    public setPickable(aPickable: boolean): void {
+        this.pickable = aPickable && this.options.pick !== undefined;
+        this.host.classList.toggle('pickable', this.pickable);
     }
 
     public dispose(): void {
@@ -206,7 +224,25 @@ export class TimeChart {
                 context.globalAlpha = 1;
             }
         }
-        this.drawPointer(context, view, start, toX, toY);
+        if (view.cursor !== null && view.cursor >= start && view.cursor <= view.end) {
+            const x = Math.min(this.width - 1, Math.max(1, toX(view.cursor)));
+            context.fillStyle = resolveColor('--cursor');
+            context.fillRect(x - 1, 0, 2, this.height);
+        }
+        this.drawPointer(context, toX, toY);
+    }
+
+    /** The sample under a position, if there is one close enough. */
+    private pointAt(aX: number): HistoryPoint | null {
+        const view = this.window;
+        if (!view || this.width === 0) {
+            return null;
+        }
+        const time = view.end - view.duration + aX / this.width * view.duration;
+        const point = view.history[nearestPoint(view.history, time)];
+        const reach = Math.max(12 / this.width * view.duration, view.maxGap);
+        // Further: the history does not go back that far, or nothing was measured
+        return point && point.time >= view.end - view.duration - reach && Math.abs(point.time - time) <= reach ? point : null;
     }
 
     private updateScale(aView: ChartWindow, aStart: number): void {
@@ -260,19 +296,18 @@ export class TimeChart {
     }
 
     private drawPointer(
-        aContext: CanvasRenderingContext2D, aView: ChartWindow, aStart: number,
+        aContext: CanvasRenderingContext2D,
         aToX: (aTime: number) => number, aToY: (aValue: number) => number
     ): void {
         if (!this.pointer) {
             return;
         }
-        const point = aView.history[nearestPoint(aView.history, aStart + this.pointer.x / this.width * aView.duration)];
-        const x = point ? aToX(point.time) : -1;
-        // Far from any point: the history does not go back that far
-        if (!point || x < -2 || Math.abs(x - this.pointer.x) > Math.max(12, aView.maxGap / aView.duration * this.width)) {
+        const point = this.pointAt(this.pointer.x);
+        if (!point) {
             tooltip.hide();
             return;
         }
+        const x = aToX(point.time);
         aContext.strokeStyle = resolveColor('--ink-dim');
         aContext.globalAlpha = 0.6;
         aContext.lineWidth = 1;
@@ -297,6 +332,6 @@ export class TimeChart {
             aContext.strokeStyle = resolveColor('--surface');
             aContext.stroke();
         }
-        tooltip.show(point.time, rows, this.pointer.clientX, this.pointer.clientY);
+        tooltip.show(point.time, rows, this.pickable ? 'Click to go to this moment' : '', this.pointer.clientX, this.pointer.clientY);
     }
 }

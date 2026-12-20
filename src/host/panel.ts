@@ -1,8 +1,10 @@
 import * as crypto from 'crypto';
 import * as vscode from 'vscode';
 import { ProcessInfo, ProcessSample } from '../core/model';
+import { timelineDuration } from '../core/recording';
 import { HostToPageMessage, PageToHostMessage, ProcessUpdate, isPageToHostMessage, toViewState } from '../shared/messages';
 import { Monitor, MonitorSample } from './monitor';
+import { Recorder } from './recorder';
 import { signalProcess } from './processActions';
 import { pageSettings, setPageSetting } from './settings';
 
@@ -17,6 +19,11 @@ export class MonitorPanel implements vscode.Disposable {
     private disposables: vscode.Disposable[] = [];
     private ready = false;
     private paused = false;
+    /** A past instant is shown. */
+    private past = false;
+    private chartDuration = 0;
+    private historyHours = 0;
+    private hasTimeline = false;
     private processes = new Map<number, ProcessInfo>();
     private readonly ended = new Map<string, ProcessInfo>();
     /** What the page already knows of each process, to send only the changes. */
@@ -24,7 +31,8 @@ export class MonitorPanel implements vscode.Disposable {
 
     public constructor(
         private readonly context: vscode.ExtensionContext,
-        private readonly monitor: Monitor
+        private readonly monitor: Monitor,
+        private readonly recorder: Recorder
     ) {}
 
     public open(): void {
@@ -74,7 +82,23 @@ export class MonitorPanel implements vscode.Disposable {
     }
 
     public settingsChanged(): void {
-        this.post({ type: 'settings', settings: pageSettings() });
+        const settings = pageSettings();
+        this.post({ type: 'settings', settings: settings });
+        // Longer charts need older points, and the timeline follows the recording
+        if (settings.chartDuration !== this.chartDuration || settings.historyHours !== this.historyHours) {
+            if (this.past && settings.historyHours > 0) {
+                this.chartDuration = settings.chartDuration;
+            } else if (!this.paused) {
+                void this.initialize();
+            }
+        }
+    }
+
+    /** The recording was deleted. */
+    public historyCleared(): void {
+        if (this.ready && !this.paused) {
+            void this.initialize();
+        }
     }
 
     /** Also one that ended while the page still shows it. */
@@ -87,6 +111,7 @@ export class MonitorPanel implements vscode.Disposable {
         this.panel = undefined;
         this.ready = false;
         this.paused = false;
+        this.past = false;
         this.processes.clear();
         this.ended.clear();
         this.sent.clear();
@@ -103,7 +128,7 @@ export class MonitorPanel implements vscode.Disposable {
 
     /** Hidden, the page receives nothing: it gets the whole history when it shows again. */
     private onVisibility(): void {
-        if (this.ready && this.panel?.visible && !this.paused) {
+        if (this.ready && this.panel?.visible && !this.paused && !this.past) {
             void this.initialize();
         }
         this.updateWatch();
@@ -117,19 +142,31 @@ export class MonitorPanel implements vscode.Disposable {
         const info = await this.monitor.info();
         const view = toViewState(this.context.globalState.get(VIEW_STATE_KEY));
         this.monitor.setPerCore(view.group === 'core');
+        const settings = pageSettings();
+        this.chartDuration = settings.chartDuration;
+        this.historyHours = settings.historyHours;
+        this.past = false;
         this.sent.clear();
+        const range = this.recorder.range();
+        this.hasTimeline = range !== null;
+        const now = Math.max(range?.to ?? 0, this.monitor.history[this.monitor.history.length - 1]?.time ?? 0);
         this.post({
             type: 'init',
             info: info,
-            settings: pageSettings(),
+            settings: settings,
             view: view,
-            history: this.monitor.history,
-            paused: this.paused
+            history: this.recorder.points(now, settings.chartDuration * 1000, this.monitor.history),
+            paused: this.paused,
+            timeline: range && { range: range, points: this.recorder.points(now, timelineDuration(range), this.monitor.history) }
         });
     }
 
     private onSample(aSample: MonitorSample): void {
-        if (aSample.processes && this.ready && !this.paused && this.panel?.visible) {
+        if (!this.hasTimeline && this.ready && !this.paused && this.recorder.range()) {
+            // The first sample has just been recorded
+            void this.initialize();
+        }
+        if (aSample.processes && this.ready && !this.paused && !this.past && this.panel?.visible) {
             this.post({ type: 'sample', metrics: aSample.metrics, processes: this.changes(aSample.processes) });
         }
     }
@@ -186,6 +223,22 @@ export class MonitorPanel implements vscode.Disposable {
                 }
                 this.updateWatch();
                 break;
+            case 'seek': {
+                this.past = true;
+                const snapshot = this.recorder.snapshot(Number(aMessage.time));
+                // The menu works on what is shown
+                snapshot?.infos.forEach(aInfo => this.ended.set(`${aInfo.pid}:${aInfo.start}`, aInfo));
+                this.post({ type: 'snapshot', snapshot: snapshot, range: this.recorder.range() });
+                break;
+            }
+            case 'live':
+                await this.initialize();
+                break;
+            case 'getHistory': {
+                const end = Number(aMessage.end);
+                this.post({ type: 'history', end: end, points: this.recorder.points(end, pageSettings().chartDuration * 1000, this.monitor.history) });
+                break;
+            }
             case 'terminate': {
                 const info = this.process(aMessage.pid, aMessage.start);
                 if (info) {
