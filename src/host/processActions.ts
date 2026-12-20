@@ -30,6 +30,11 @@ async function runsThisSession(aPid: number): Promise<boolean> {
 export async function signalProcess(aInfo: ProcessInfo, aSignal: Signal): Promise<void> {
     const { pid, start, name } = aInfo;
     const label = `${name} (${pid})`;
+    const hasEnded = async (): Promise<boolean> => (await readStat(pid))?.start !== start;
+    if (await hasEnded()) {
+        void vscode.window.showInformationMessage(`${label} has already ended.`);
+        return;
+    }
     const details = [
         aSignal === 'SIGTERM'
             ? 'The process is asked to end (SIGTERM). It can save its work, or ignore the request.'
@@ -45,8 +50,7 @@ export async function signalProcess(aInfo: ProcessInfo, aSignal: Signal): Promis
         return;
     }
     // It may have ended while the question was shown, and its pid been given to another
-    const current = await readStat(pid);
-    if (!current || current.start !== start) {
+    if (await hasEnded()) {
         void vscode.window.showInformationMessage(`${label} has already ended.`);
         return;
     }

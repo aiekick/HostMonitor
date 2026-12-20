@@ -7,6 +7,8 @@ import { signalProcess } from './processActions';
 import { pageSettings, setPageSetting } from './settings';
 
 const VIEW_STATE_KEY = 'hmon.view';
+/** As many as the ghosts the page may show. */
+const MAXIMUM_ENDED = 2000;
 
 /** The editor tab. There is one at most: opening it again shows it. */
 export class MonitorPanel implements vscode.Disposable {
@@ -16,6 +18,7 @@ export class MonitorPanel implements vscode.Disposable {
     private ready = false;
     private paused = false;
     private processes = new Map<number, ProcessInfo>();
+    private readonly ended = new Map<string, ProcessInfo>();
     /** What the page already knows of each process, to send only the changes. */
     private sent = new Map<number, string>();
 
@@ -74,8 +77,10 @@ export class MonitorPanel implements vscode.Disposable {
         this.post({ type: 'settings', settings: pageSettings() });
     }
 
-    public process(aPid: number): ProcessInfo | undefined {
-        return this.processes.get(aPid);
+    /** Also one that ended while the page still shows it. */
+    public process(aPid: number, aStart: number): ProcessInfo | undefined {
+        const running = this.processes.get(aPid);
+        return running?.start === aStart ? running : this.ended.get(`${aPid}:${aStart}`);
     }
 
     private detach(): void {
@@ -83,6 +88,7 @@ export class MonitorPanel implements vscode.Disposable {
         this.ready = false;
         this.paused = false;
         this.processes.clear();
+        this.ended.clear();
         this.sent.clear();
         this.disposables.forEach(aDisposable => aDisposable.dispose());
         this.disposables = [];
@@ -109,12 +115,14 @@ export class MonitorPanel implements vscode.Disposable {
 
     private async initialize(): Promise<void> {
         const info = await this.monitor.info();
+        const view = toViewState(this.context.globalState.get(VIEW_STATE_KEY));
+        this.monitor.setPerCore(view.group === 'core');
         this.sent.clear();
         this.post({
             type: 'init',
             info: info,
             settings: pageSettings(),
-            view: toViewState(this.context.globalState.get(VIEW_STATE_KEY)),
+            view: view,
             history: this.monitor.history,
             paused: this.paused
         });
@@ -129,6 +137,7 @@ export class MonitorPanel implements vscode.Disposable {
     private changes(aSamples: readonly ProcessSample[]): ProcessUpdate {
         const infos: ProcessInfo[] = [];
         const sent = new Map<number, string>();
+        const before = this.processes;
         this.processes = new Map();
         for (const { info } of aSamples) {
             const signature = JSON.stringify(info);
@@ -139,6 +148,18 @@ export class MonitorPanel implements vscode.Disposable {
             this.processes.set(info.pid, { ...info });
         }
         this.sent = sent;
+        for (const [pid, info] of before) {
+            if (this.processes.get(pid)?.start !== info.start) {
+                this.ended.set(`${pid}:${info.start}`, info);
+            }
+        }
+        // The oldest go first
+        for (const key of this.ended.keys()) {
+            if (this.ended.size <= MAXIMUM_ENDED) {
+                break;
+            }
+            this.ended.delete(key);
+        }
         return { infos: infos, usages: aSamples.map(aSample => aSample.usage) };
     }
 
@@ -152,9 +173,12 @@ export class MonitorPanel implements vscode.Disposable {
             case 'setSetting':
                 await setPageSetting(aMessage.key, aMessage.value);
                 break;
-            case 'setView':
-                await this.context.globalState.update(VIEW_STATE_KEY, toViewState(aMessage.view));
+            case 'setView': {
+                const view = toViewState(aMessage.view);
+                this.monitor.setPerCore(view.group === 'core');
+                await this.context.globalState.update(VIEW_STATE_KEY, view);
                 break;
+            }
             case 'setPaused':
                 this.paused = aMessage.paused === true;
                 if (!this.paused) {
@@ -163,8 +187,8 @@ export class MonitorPanel implements vscode.Disposable {
                 this.updateWatch();
                 break;
             case 'terminate': {
-                const info = this.processes.get(aMessage.pid);
-                if (info && info.start === aMessage.start) {
+                const info = this.process(aMessage.pid, aMessage.start);
+                if (info) {
                     await signalProcess(info, 'SIGTERM');
                 }
                 break;

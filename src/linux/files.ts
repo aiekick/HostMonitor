@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync } from 'fs';
+import { closeSync, openSync, readSync, readdirSync } from 'fs';
 import * as fs from 'fs/promises';
 
 /** null when the file cannot be read: a process that ended, a sensor missing, no permission. */
@@ -45,6 +45,15 @@ export async function readNumber(aFile: string): Promise<number | null> {
 export async function listDirectory(aFolder: string): Promise<string[]> {
     try {
         return (await fs.readdir(aFolder)).sort();
+    } catch {
+        return [];
+    }
+}
+
+/** Same, at once: for the folders of /proc. */
+export function listDirectoryNow(aFolder: string): string[] {
+    try {
+        return readdirSync(aFolder);
     } catch {
         return [];
     }

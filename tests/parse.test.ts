@@ -69,7 +69,7 @@ function statLine(aComm: string, aFlags = 0): string {
 
 test('process stat: spaces and parentheses in the name', () => {
     assert.deepEqual(parseProcessStat(statLine('a) b (c')), {
-        pid: 42, comm: 'a) b (c', state: 'S', ppid: 7, kernel: false, ticks: 200, threads: 9, start: 98765, rssPages: 256
+        pid: 42, comm: 'a) b (c', state: 'S', ppid: 7, kernel: false, ticks: 200, threads: 9, start: 98765, rssPages: 256, processor: -1
     });
     assert.equal(parseProcessStat(statLine('kworker', 0x00200040))?.kernel, true);
     assert.equal(parseProcessStat(''), null);

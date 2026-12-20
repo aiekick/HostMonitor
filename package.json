@@ -2,7 +2,7 @@
     "name": "hmon",
     "displayName": "Host Monitor",
     "description": "A good-looking htop in an editor tab: CPU, memory, network, disks and processes of the Linux machine VS Code works on, local or remote.",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "publisher": "aiekick",
     "icon": "medias/icon.png",
     "galleryBanner": {

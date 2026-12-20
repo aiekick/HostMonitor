@@ -101,6 +101,8 @@ export interface ProcessUsage {
     state: string;
     /** CPU time used since the start, in seconds. */
     cpuTime: number;
+    /** Where that CPU went: core and share of it (100 is the whole core). Only when asked for, and when not idle. */
+    cores?: [number, number][];
 }
 
 export interface ProcessSample {
@@ -117,5 +119,6 @@ export interface DiskOptions {
 export interface SystemReader {
     info(): Promise<HostInfo>;
     metrics(aDisks: DiskOptions): Promise<MetricsSample>;
-    processes(): Promise<ProcessSample[]>;
+    /** aPerCore: also tells on which cores each process ran, which costs a reading per thread. */
+    processes(aPerCore: boolean): Promise<ProcessSample[]>;
 }

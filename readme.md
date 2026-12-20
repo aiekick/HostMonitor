@@ -6,7 +6,7 @@ htop in an editor tab, with a real interface: the CPU, the memory, the network, 
 ![Platform](https://img.shields.io/badge/platform-Linux-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-![The monitor: CPU, memory, network, disks and processes](docs/demo_monitor.png)
+![The monitor: the machine in four tiles, and its processes](docs/demo_monitor.png)
 
 It monitors **Linux** machines only for now. From Windows or macOS, open a remote window on a Linux machine and install it there.
 
@@ -14,29 +14,48 @@ It monitors **Linux** machines only for now. From Windows or macOS, open a remot
 
 Run **Host Monitor: Open**, or click the CPU and memory figures in the status bar.
 
-## The charts
+## The machine
 
-- **CPU**: usage, shares (user, system, iowait, and steal on a virtual machine that loses time), load average, frequency, temperature, and one small chart per core.
+Four tiles sum the machine up: CPU, memory, network, disks. **Click a tile** to open its details, one at a time; click again to close them.
+
+- **CPU**: usage, shares (user, system, iowait, and steal on a virtual machine that loses time), load average, and the table of the cores: usage, trend, frequency and temperature.
 - **Memory**: used, cache and free, and the swap. As in htop, the cache is not counted as used.
 - **Network**: received and sent, in total and per interface. Bridges, tunnels and containers are listed but not added to the total: their traffic already passes through a physical interface.
 - **Disks**: read and written, and the space used by each file system. Virtual and network file systems are hidden by default.
 
-Point at a chart to read a value and its time. The bars turn orange from 80%, red from 92%. The colors are those of your theme.
-
-At the top: the time span of the charts, the refresh interval, and **Pause**, which freezes the whole page to read it at ease.
+Point at a chart to read a value and its time. An orange dot or bar means 80% full, a red one 92%. The colors are those of your theme. **Pause** freezes the whole page to read it at ease.
 
 ## The processes
 
-![The processes as a tree](docs/demo_tree.png)
+![The processes of each user, as trees](docs/demo_tree.png)
 
-- Click a column title to sort; click again to reverse.
-- **List** or **Tree** (each process under its parent, branches can be folded).
-- The filter looks in the name, the command line, the user and the PID. Several words must all match. In a tree, the parents of the matching processes stay visible, dimmed.
-- **Per core**: 100% is one core, so a process busy on 4 cores shows 400%. **Whole machine**: 100% is all the cores together.
+- Click a column title to sort; click again to reverse. The busier a process, the darker its CPU cell.
+- The filter looks in the name, the command line, the user and the PID. Several words must all match.
+- **Group by**:
+  - **None**: one list.
+  - **User**: the processes of each user, with their total of CPU and memory.
+  - **Core**: what runs on each core now, and the share of the core it takes.
+- **Tree**: each process under its parent, in one list or inside each user. With a filter, the parents of the matching processes stay visible, dimmed.
+- Click the head of a group, or the arrow of a branch, to fold it.
 - **Right click**: Show Output, Terminate (SIGTERM), Kill (SIGKILL), Copy Command Line, Copy PID. The list holds still while the menu is open.
-- **Keyboard**: arrows, Page Up/Down, Home and End to move, left and right to fold a branch, Delete to terminate.
+- **Keyboard**: arrows, Page Up/Down, Home and End to move, left and right to fold, Delete to terminate.
 
 Ending a process is always confirmed first, with a warning when this VS Code session runs under it. You can only end the processes your user is allowed to.
+
+![What runs on each core](docs/demo_core.png)
+
+Most processes only run for an instant. When one stops running on a core, it stays in the list as a **ghost**, in italics: its last share, how long ago, and whether it has ended. The ghost fades, then goes after 15 s; the View menu changes that time, up to **Until cleared** (a **Clear ghosts** button then appears). A selected row stays as long as it is selected, and the right click menu works on ghosts too: the command line of a process that has ended can still be copied.
+
+A program with several threads can be under several cores at once. Linux moves them all the time and only tells the last core of each thread, so the shares per core are an estimate.
+
+### The View menu
+
+- **Columns**: CPU trend, memory %, PID, user, threads, state, CPU time.
+- **100% of CPU is**: one core (a process busy on 4 cores shows 400%) or all cores together. Under **Group by: Core**, it is always the core.
+- **By core, keep ghosts**: off, 5 s, 15 s, 1 min, or until cleared.
+- **Kernel threads**, the time span of the charts and the refresh interval.
+
+The page opens as you left it.
 
 ### The output of a process
 

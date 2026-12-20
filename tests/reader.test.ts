@@ -95,26 +95,53 @@ test('processes: usage, user, command, and a pid used again', async () => {
     const machine = new FakeMachine();
     machine.process(100, 1000);
     const reader = new LinuxReader(machine.roots);
-    const [first] = await reader.processes();
+    const [first] = await reader.processes(false);
     assert.deepEqual(first.info, {
         pid: 100, start: 5, ppid: 1, user: 'me', name: 'tool', command: '/usr/bin/tool --fast', kernel: false
     });
     assert.deepEqual([first.usage.cpu, first.usage.threads, first.usage.cpuTime], [0, 3, 10]);
     machine.process(100, 1010);
-    const [busy] = await reader.processes();
+    const [busy] = await reader.processes(false);
     assert.ok(busy.usage.cpu > 0);
     // Another process took the pid: its past is not that of the first
     machine.process(100, 5000, 99);
-    const [other] = await reader.processes();
+    const [other] = await reader.processes(false);
     assert.equal(other.usage.cpu, 0);
     assert.equal(other.info.start, 99);
     fs.rmSync(path.join(machine.roots.proc, '100'), { recursive: true });
-    assert.deepEqual(await reader.processes(), []);
+    assert.deepEqual(await reader.processes(false), []);
+});
+
+test('cores: each thread gives its time to the core it ran on', async () => {
+    const machine = new FakeMachine();
+    const stat = (aId: number, aTicks: number, aThreads: number, aCore: number): string =>
+        `${aId} (tool) R 1 1 1 0 -1 0 0 0 0 0 ${aTicks} 0 0 0 20 0 ${aThreads} 0 5 1000 10 0 0 0 0 0 0 0 0 0 0 0 0 0 17 ${aCore} 0`;
+    const threads = (aFirst: number, aSecond: number): void => {
+        machine.write('proc/100/stat', stat(100, aFirst + aSecond, 2, 0));
+        machine.write('proc/100/task/100/stat', stat(100, aFirst, 2, 0));
+        machine.write('proc/100/task/101/stat', stat(101, aSecond, 2, 1));
+        machine.write('proc/200/stat', stat(200, aFirst, 1, 1));
+    };
+    threads(10, 10);
+    const reader = new LinuxReader(machine.roots);
+    await reader.processes(true);
+    threads(20, 20);
+    await reader.processes(true);
+    threads(30, 50);
+    const samples = await reader.processes(true);
+    const shares = new Map(samples.find(aSample => aSample.info.pid === 100)?.usage.cores);
+    assert.deepEqual([...shares.keys()].sort(), [0, 1]);
+    assert.ok(Math.abs((shares.get(1) ?? 0) / (shares.get(0) ?? 1) - 3) < 1e-6);
+    assert.equal(samples.find(aSample => aSample.info.pid === 200)?.usage.cores?.[0][0], 1);
+    // Idle, or not asked for: nothing to say
+    assert.equal((await reader.processes(true))[0].usage.cores, undefined);
+    threads(40, 60);
+    assert.equal((await reader.processes(false))[0].usage.cores, undefined);
 });
 
 test('this machine', { skip: process.platform !== 'linux' }, async () => {
     const reader = new LinuxReader();
-    const [info, metrics, processes] = await Promise.all([reader.info(), reader.metrics(DISKS), reader.processes()]);
+    const [info, metrics, processes] = await Promise.all([reader.info(), reader.metrics(DISKS), reader.processes(false)]);
     assert.ok(info.hostname !== '' && info.cores > 0);
     assert.ok(metrics.cpu && metrics.cpu.usage >= 0 && metrics.cpu.usage <= 100);
     assert.ok(metrics.memory);

@@ -3,92 +3,89 @@
 
 import { formatUptime } from '../core/format';
 import { HistoryPoint, pushHistory, toHistoryPoint } from '../core/history';
-import { HostToPageMessage, PageSettings, PageToHostMessage } from '../shared/messages';
-import { CpuCard, DiskCard, MemoryCard, NetworkCard } from './cards';
+import { HostToPageMessage, PageSettings, PageToHostMessage, ViewState, toViewState } from '../shared/messages';
 import { ChartWindow, forgetColors } from './chart';
+import { DetailPane } from './details';
 import { element, setText } from './dom';
 import { ProcessTable } from './processes';
+import { TileBar } from './tiles';
+import { ViewMenu } from './viewMenu';
 
 declare function acquireVsCodeApi(): { postMessage(aMessage: PageToHostMessage): void };
 const vscodeApi = acquireVsCodeApi();
 
-/** Drawing again before the charts have moved by a third of a pixel would show nothing new. */
-function frameInterval(): number {
-    const chartWidth = 450 * (window.devicePixelRatio || 1);
-    return Math.min(250, Math.max(1000 / 30, settings.chartDuration * 1000 / chartWidth / 3));
-}
-
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 let settings: PageSettings = { refreshInterval: 1, chartDuration: 120, animations: true, cpuMode: 'core' };
+let view: ViewState = toViewState(undefined);
 let history: HistoryPoint[] = [];
 let paused = false;
+let sampleTime = 0;
 /** When the last sample came, on the clock of this page: the machine may have another time. */
 let receivedAt = 0;
 /** Time at the right edge of the charts, on the clock of the machine. */
 let chartEnd = 0;
 let lastFrame = 0;
 
-// ---- header ----
-const hostName = element('strong', 'host-name');
-const hostDetail = element('span', 'dim');
-const updated = element('span', 'updated dim');
-const pauseButton = element('button', 'action', 'Pause');
-
-/** A list of durations; a value set by hand in the settings is added to it. */
-function durationSelect(aLabel: string, aChoices: [number, string][], aKey: 'chartDuration' | 'refreshInterval'): {
-    root: HTMLElement; set(aValue: number): void;
-} {
-    const select = element('select');
-    select.addEventListener('change', () => vscodeApi.postMessage({ type: 'setSetting', key: aKey, value: Number(select.value) }));
-    return {
-        root: element('label', 'field', element('span', 'dim', aLabel), select),
-        set: aValue => {
-            const choices = aChoices.some(([aChoice]) => aChoice === aValue)
-                ? aChoices
-                : [...aChoices, [aValue, `${aValue} s`] as [number, string]].sort((aLeft, aRight) => aLeft[0] - aRight[0]);
-            select.replaceChildren(...choices.map(([aChoice, aText]) => {
-                const option = element('option', '', aText);
-                option.value = String(aChoice);
-                return option;
-            }));
-            select.value = String(aValue);
-        }
-    };
+/** Drawing again before the charts have moved by a third of a pixel would show nothing new. */
+function frameInterval(): number {
+    const chartWidth = (view.openTile ? 700 : 200) * (window.devicePixelRatio || 1);
+    return Math.min(250, Math.max(1000 / 30, settings.chartDuration * 1000 / chartWidth / 3));
 }
-const spanSelect = durationSelect('Charts', [[60, '1 min'], [120, '2 min'], [300, '5 min'], [600, '10 min']], 'chartDuration');
-const intervalSelect = durationSelect('Refresh', [[0.5, '0.5 s'], [1, '1 s'], [2, '2 s'], [5, '5 s'], [10, '10 s']], 'refreshInterval');
 
+// ---- page ----
+const hostName = element('strong', 'host-name');
+const uptime = element('span', 'dim');
+const pausedAt = element('span', 'dim');
+const pauseButton = element('button', 'action', 'Pause');
+const tiles = new TileBar(aKey => changeView({ openTile: view.openTile === aKey ? null : aKey }));
+const details = new DetailPane();
+const table = new ProcessTable({
+    viewChanged: changeView,
+    terminate: aInfo => vscodeApi.postMessage({ type: 'terminate', pid: aInfo.pid, start: aInfo.start })
+});
+const menu = new ViewMenu({
+    viewChanged: changeView,
+    settingChanged: (aKey, aValue) => vscodeApi.postMessage({ type: 'setSetting', key: aKey, value: aValue })
+});
+const app = document.getElementById('app') as HTMLElement;
+app.append(
+    element('header', '', element('div', 'host', hostName, uptime), element('div', 'controls', pausedAt, pauseButton, menu.root)),
+    tiles.root,
+    details.root,
+    table.root
+);
+
+pauseButton.title = 'Freeze the page to read it; the status bar goes on';
 pauseButton.addEventListener('click', () => {
     setPaused(!paused);
     vscodeApi.postMessage({ type: 'setPaused', paused: paused });
 });
 
-// ---- content ----
-const cards = [new CpuCard(), new MemoryCard(), new NetworkCard(), new DiskCard()];
-const table = new ProcessTable({
-    viewChanged: aView => vscodeApi.postMessage({ type: 'setView', view: aView }),
-    cpuModeChanged: aMode => vscodeApi.postMessage({ type: 'setSetting', key: 'cpuMode', value: aMode }),
-    terminate: aInfo => vscodeApi.postMessage({ type: 'terminate', pid: aInfo.pid, start: aInfo.start })
-});
-const app = document.getElementById('app') as HTMLElement;
-app.append(
-    element('header', '', element('div', 'host', hostName, hostDetail),
-        element('div', 'controls', updated, spanSelect.root, intervalSelect.root, pauseButton)),
-    element('div', 'cards', ...cards.map(aCard => aCard.root)),
-    table.root
-);
-
 function setPaused(aPaused: boolean): void {
     paused = aPaused;
     setText(pauseButton, aPaused ? 'Resume' : 'Pause');
-    document.body.classList.toggle('paused', aPaused);
+    setText(pausedAt, aPaused && sampleTime > 0 ? `Paused at ${new Date(sampleTime).toLocaleTimeString()}` : '');
+}
+
+/** Every choice about the page comes here: it is applied everywhere, and kept by the host. */
+function changeView(aChange: Partial<ViewState>): void {
+    applyView(toViewState({ ...view, ...aChange }));
+    vscodeApi.postMessage({ type: 'setView', view: view });
+}
+
+function applyView(aView: ViewState): void {
+    view = aView;
+    tiles.setOpen(aView.openTile);
+    details.setOpen(aView.openTile);
+    menu.setView(aView);
+    table.setView(aView);
+    drawCharts(false);
 }
 
 function applySettings(aSettings: PageSettings): void {
     settings = aSettings;
-    spanSelect.set(aSettings.chartDuration);
-    intervalSelect.set(aSettings.refreshInterval);
+    menu.setSettings(aSettings);
     table.setCpuMode(aSettings.cpuMode);
     drawCharts(false);
 }
@@ -106,7 +103,7 @@ function drawCharts(aAnimated: boolean): void {
     if (!settings.animations || reducedMotion.matches || chartEnd === 0) {
         chartEnd = last.time;
     }
-    const view: ChartWindow = {
+    const chartWindow: ChartWindow = {
         history: history,
         end: chartEnd,
         duration: settings.chartDuration * 1000,
@@ -114,7 +111,8 @@ function drawCharts(aAnimated: boolean): void {
         maxGap: Math.max(12_000, settings.refreshInterval * 3000),
         animated: aAnimated
     };
-    cards.forEach(aCard => aCard.draw(view));
+    tiles.draw(chartWindow);
+    details.draw(chartWindow);
 }
 
 /**
@@ -148,12 +146,12 @@ window.addEventListener('message', (aEvent: MessageEvent<HostToPageMessage>) => 
             history = message.history.slice();
             receivedAt = performance.now();
             chartEnd = 0;
+            sampleTime = history[history.length - 1]?.time ?? 0;
             setPaused(message.paused);
             setText(hostName, info.hostname || 'Host Monitor');
-            hostDetail.dataset.machine = [info.os, info.kernel && `kernel ${info.kernel}`, info.cpuModel].filter(aPart => aPart).join(' · ');
-            setText(hostDetail, hostDetail.dataset.machine);
-            table.initialize(message.view, message.settings.cpuMode);
+            hostName.title = [info.os, info.kernel && `kernel ${info.kernel}`, info.cpuModel].filter(aPart => aPart).join('\n');
             applySettings(message.settings);
+            applyView(message.view);
             break;
         }
         case 'settings':
@@ -166,11 +164,12 @@ window.addEventListener('message', (aEvent: MessageEvent<HostToPageMessage>) => 
             }
             pushHistory(history, toHistoryPoint(metrics));
             receivedAt = performance.now();
-            cards.forEach(aCard => aCard.update(metrics));
-            table.update(processes, metrics.cpu?.cores.length ?? 1, metrics.memory?.total ?? 0);
-            setText(updated, new Date(metrics.time).toLocaleTimeString());
-            setText(hostDetail, [hostDetail.dataset.machine, metrics.uptime === null ? '' : `up ${formatUptime(metrics.uptime)}`]
-                .filter(aPart => aPart).join(' · '));
+            sampleTime = metrics.time;
+            tiles.update(metrics);
+            details.update(metrics);
+            table.update(processes, metrics.time, metrics.cpu?.cores ?? [], metrics.memory?.total ?? 0);
+            menu.setKernelThreads(table.hasKernelThreads);
+            setText(uptime, metrics.uptime === null ? '' : `up ${formatUptime(metrics.uptime)}`);
             if (!animating()) {
                 drawCharts(false);
             }

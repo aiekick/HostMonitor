@@ -4,7 +4,7 @@ import {
     CpuSample, DiskOptions, DiskSample, HostInfo, MemorySample, MetricsSample, MountSample, NetworkSample, ProcessInfo,
     ProcessSample, SystemReader
 } from '../core/model';
-import { delay, exists, forEachLimited, listDirectory, readNumber, readSmallText, readText, realPath, yieldToOthers } from './files';
+import { delay, exists, forEachLimited, listDirectory, listDirectoryNow, readNumber, readSmallText, readText, realPath, yieldToOthers } from './files';
 import {
     ByteCounters, CpuTimes, DiskCounters, KernelConstants, MountEntry, ProcessStat, cpuShares, describeCommand, parseAuxv,
     parseCpuInfo, parseCpuTimes, parseDiskStats, parseEffectiveUid, parseMemInfo, parseMounts, parseNetDev, parseOsName,
@@ -50,6 +50,8 @@ interface KnownProcess {
     ticks: number;
     at: number;
     reading: boolean;
+    /** CPU time of each thread at the last reading, when the cores are asked for. */
+    threads: Map<number, number> | null;
 }
 
 function rate(aBefore: number | undefined, aAfter: number, aSeconds: number): number {
@@ -124,12 +126,12 @@ export class LinuxReader implements SystemReader {
         };
     }
 
-    public async processes(): Promise<ProcessSample[]> {
+    public async processes(aPerCore: boolean): Promise<ProcessSample[]> {
         if (performance.now() - this.processesAt > MAX_AGE_MS) {
-            await this.readProcesses();
+            await this.readProcesses(aPerCore);
             await delay(FIRST_DELAY_MS);
         }
-        return this.readProcesses();
+        return this.readProcesses(aPerCore);
     }
 
     /** A part that fails is logged and left out; the others still show. */
@@ -354,7 +356,7 @@ export class LinuxReader implements SystemReader {
         await Promise.race([Promise.all(requests), delay(COMMAND_TIMEOUT_MS)]);
     }
 
-    private async readProcesses(): Promise<ProcessSample[]> {
+    private async readProcesses(aPerCore: boolean): Promise<ProcessSample[]> {
         const constants = this.constants ??= await this.readConstants();
         if (this.turn % COMMAND_ROTATION === 0) {
             this.users = parsePasswd(await readText(path.join(this.roots.etc, 'passwd')) ?? '');
@@ -386,10 +388,17 @@ export class LinuxReader implements SystemReader {
                 comm: '',
                 ticks: stat.ticks,
                 at: at,
-                reading: false
+                reading: false,
+                threads: null
             };
             const seconds = (at - process.at) / 1000;
-            const cpu = seconds > 0 ? Math.max(0, stat.ticks - process.ticks) / constants.ticksPerSecond / seconds * 100 : 0;
+            const toPercent = (aTicks: number): number =>
+                seconds > 0 ? Math.max(0, aTicks) / constants.ticksPerSecond / seconds * 100 : 0;
+            const cpu = toPercent(stat.ticks - process.ticks);
+            const cores = aPerCore && cpu > 0 ? this.coresOf(stat, process).map(([aCore, aTicks]): [number, number] => [aCore, toPercent(aTicks)]) : [];
+            if (!aPerCore) {
+                process.threads = null;
+            }
             if (process.comm !== stat.comm || stat.pid % COMMAND_ROTATION === this.turn % COMMAND_ROTATION) {
                 toDescribe.push(process);
             }
@@ -406,7 +415,8 @@ export class LinuxReader implements SystemReader {
                     rss: stat.rssPages * constants.pageSize,
                     threads: stat.threads,
                     state: stat.state,
-                    cpuTime: stat.ticks / constants.ticksPerSecond
+                    cpuTime: stat.ticks / constants.ticksPerSecond,
+                    ...(cores.length > 0 ? { cores: cores } : {})
                 }
             });
         }
@@ -417,6 +427,38 @@ export class LinuxReader implements SystemReader {
             delay(COMMAND_TIMEOUT_MS)
         ]);
         return samples;
+    }
+
+    /**
+     * CPU time used on each core since the last reading, in clock ticks. The
+     * kernel only tells the last core of a thread: its whole time is given to it.
+     */
+    private coresOf(aStat: ProcessStat, aProcess: KnownProcess): [number, number][] {
+        const used = aStat.ticks - aProcess.ticks;
+        if (aStat.threads <= 1) {
+            aProcess.threads = null;
+            return [[aStat.processor, used]];
+        }
+        const before = aProcess.threads;
+        const threads = new Map<number, number>();
+        const cores = new Map<number, number>();
+        const folder = `${this.roots.proc}/${aStat.pid}/task`;
+        for (const name of listDirectoryNow(folder)) {
+            const text = readSmallText(`${folder}/${name}/stat`);
+            const thread = text ? parseProcessStat(text) : null;
+            if (!thread) {
+                continue;
+            }
+            threads.set(thread.pid, thread.ticks);
+            // A thread born since the last reading has used all its time since
+            const ticks = thread.ticks - (before?.get(thread.pid) ?? 0);
+            if (ticks > 0) {
+                cores.set(thread.processor, (cores.get(thread.processor) ?? 0) + ticks);
+            }
+        }
+        aProcess.threads = threads;
+        // First reading of these threads: what each has just used is not known yet
+        return before ? [...cores] : [[aStat.processor, used]];
     }
 
     /** User, name and command line. A read still blocked is not started again. */

@@ -35,8 +35,10 @@ export function matchChildren<T extends { root: HTMLElement }>(aHost: HTMLElemen
     }
 }
 
+export type AlertLevel = 'normal' | 'warning' | 'critical';
+
 /** Blue, then the alert colors when it fills up. */
-export function alertLevel(aPercent: number): 'normal' | 'warning' | 'critical' {
+export function alertLevel(aPercent: number): AlertLevel {
     return aPercent >= 92 ? 'critical' : aPercent >= 80 ? 'warning' : 'normal';
 }
 
@@ -52,9 +54,32 @@ export class Meter {
         this.root.setAttribute('aria-label', aLabel);
     }
 
-    public set(aPercent: number): void {
+    public set(aPercent: number, aLevel: AlertLevel = alertLevel(aPercent)): void {
         this.fill.style.width = `${aPercent}%`;
-        this.fill.dataset.level = alertLevel(aPercent);
+        this.fill.dataset.level = aLevel;
         this.root.setAttribute('aria-valuenow', String(Math.round(aPercent)));
+    }
+}
+
+/** Two or more buttons, one of them pressed. */
+export class Segmented<T extends string> {
+    public readonly root = element('div', 'segmented');
+    private readonly buttons = new Map<T, HTMLButtonElement>();
+
+    /** aChoices: value, text, explanation. */
+    public constructor(aLabel: string, aChoices: [T, string, string][], aPick: (aValue: T) => void) {
+        this.root.setAttribute('role', 'group');
+        this.root.setAttribute('aria-label', aLabel);
+        for (const [value, text, title] of aChoices) {
+            const button = element('button', '', text);
+            button.title = title;
+            button.addEventListener('click', () => aPick(value));
+            this.buttons.set(value, button);
+            this.root.append(button);
+        }
+    }
+
+    public set(aValue: T): void {
+        this.buttons.forEach((aButton, aKey) => aButton.setAttribute('aria-pressed', String(aKey === aValue)));
     }
 }

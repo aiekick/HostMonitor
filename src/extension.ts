@@ -37,8 +37,8 @@ export function activate(aContext: vscode.ExtensionContext): void {
     /** The menu of a process gives the values of its row (data-vscode-context). */
     const onProcess = (aCommand: string, aAction: (aInfo: ProcessInfo) => unknown): vscode.Disposable =>
         vscode.commands.registerCommand(aCommand, (aRow?: { pid?: unknown; start?: unknown }) => {
-            const info = typeof aRow?.pid === 'number' ? panel.process(aRow.pid) : undefined;
-            if (info && info.start === aRow?.start) {
+            const info = typeof aRow?.pid === 'number' && typeof aRow.start === 'number' ? panel.process(aRow.pid, aRow.start) : undefined;
+            if (info) {
                 return aAction(info);
             }
             return vscode.window.showInformationMessage('This process has already ended.');

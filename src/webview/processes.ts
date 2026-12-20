@@ -1,14 +1,19 @@
 import { formatBytes, formatCpuTime, formatProcessCpu } from '../core/format';
-import { ProcessInfo } from '../core/model';
-import { ProcessEntry, ProcessRow, SortKey, defaultDescending, listProcesses } from '../core/processList';
-import { CpuMode, ProcessUpdate, ViewState } from '../shared/messages';
-import { element, setText, setTitle } from './dom';
+import { CoreGhosts } from '../core/coreGhosts';
+import { CoreSample, ProcessInfo } from '../core/model';
+import {
+    GroupKey, GroupRow, ListRow, ProcessEntry, ProcessRow, SortKey, commandArguments, defaultDescending, listProcesses
+} from '../core/processList';
+import { CpuMode, OptionalColumn, ProcessUpdate, UNTIL_CLEARED, ViewState } from '../shared/messages';
+import { Segmented, element, setText, setTitle } from './dom';
 
 /** Same height as in the style sheet. */
-const ROW_HEIGHT = 24;
+const ROW_HEIGHT = 26;
 /** Rows drawn outside the visible part, for a scroll without blanks. */
 const MARGIN_ROWS = 8;
 const TREND_POINTS = 40;
+const INDENT = 16;
+const NARROW_WIDTH = 620;
 /** The menu of VS Code does not tell when it closes: the list starts moving again after that at the latest. */
 const MENU_TIMEOUT_MS = 20_000;
 
@@ -18,21 +23,29 @@ const STATES: Record<string, string> = {
 /** States worth noticing among hundreds of sleeping processes. */
 const NOTABLE_STATES = new Set(['R', 'D', 'Z', 'T', 't']);
 
+type ColumnKey = SortKey | OptionalColumn;
+
 interface Column {
-    key: SortKey;
+    key: ColumnKey;
     title: string;
-    className: string;
+    width: string;
+    number: boolean;
+    /** Always shown otherwise. */
+    optional: OptionalColumn | null;
+    sort: SortKey | null;
 }
 
 const COLUMNS: Column[] = [
-    { key: 'pid', title: 'PID', className: 'pid number' },
-    { key: 'user', title: 'User', className: 'user' },
-    { key: 'cpu', title: 'CPU %', className: 'cpu number' },
-    { key: 'memory', title: 'Memory', className: 'memory number' },
-    { key: 'threads', title: 'Threads', className: 'threads number' },
-    { key: 'state', title: 'State', className: 'state' },
-    { key: 'time', title: 'CPU time', className: 'time number' },
-    { key: 'command', title: 'Command', className: 'command' }
+    { key: 'command', title: 'Name', width: 'minmax(0, 1fr)', number: false, optional: null, sort: 'command' },
+    { key: 'cpu', title: 'CPU %', width: '76px', number: true, optional: null, sort: 'cpu' },
+    { key: 'trend', title: '', width: '80px', number: false, optional: 'trend', sort: null },
+    { key: 'memory', title: 'Memory', width: '84px', number: true, optional: null, sort: 'memory' },
+    { key: 'share', title: 'Mem %', width: '62px', number: true, optional: 'share', sort: 'memory' },
+    { key: 'pid', title: 'PID', width: '76px', number: true, optional: 'pid', sort: 'pid' },
+    { key: 'user', title: 'User', width: '104px', number: false, optional: 'user', sort: 'user' },
+    { key: 'threads', title: 'Threads', width: '72px', number: true, optional: 'threads', sort: 'threads' },
+    { key: 'state', title: 'State', width: '82px', number: false, optional: 'state', sort: 'state' },
+    { key: 'time', title: 'CPU time', width: '88px', number: true, optional: 'time', sort: 'time' }
 ];
 
 interface TrackedProcess extends ProcessEntry {
@@ -42,73 +55,50 @@ interface TrackedProcess extends ProcessEntry {
 
 interface RowView {
     root: HTMLElement;
-    cells: Record<SortKey, HTMLElement>;
+    cells: Record<ColumnKey, HTMLElement>;
     trend: HTMLCanvasElement;
-    share: HTMLElement;
     indent: HTMLElement;
     toggle: HTMLButtonElement;
     name: HTMLElement;
-    args: HTMLElement;
     more: HTMLElement;
-    pid: number;
+    args: HTMLElement;
+    row: ListRow | null;
     context: string;
 }
 
 export interface ProcessTableEvents {
-    viewChanged(aView: ViewState): void;
-    cpuModeChanged(aMode: CpuMode): void;
+    viewChanged(aChange: Partial<ViewState>): void;
     terminate(aInfo: ProcessInfo): void;
-}
-
-/** Two or more buttons, one of them pressed. */
-function segmented<T extends string>(aLabel: string, aChoices: [T, string, string][], aPick: (aValue: T) => void): {
-    root: HTMLElement; set(aValue: T): void;
-} {
-    const buttons = new Map<T, HTMLButtonElement>();
-    const root = element('div', 'segmented');
-    root.setAttribute('role', 'group');
-    root.setAttribute('aria-label', aLabel);
-    for (const [value, text, title] of aChoices) {
-        const button = element('button', '', text);
-        button.title = title;
-        button.addEventListener('click', () => aPick(value));
-        buttons.set(value, button);
-        root.append(button);
-    }
-    return {
-        root: root,
-        set: aValue => buttons.forEach((aButton, aKey) => aButton.setAttribute('aria-pressed', String(aKey === aValue)))
-    };
 }
 
 export class ProcessTable {
     public readonly root = element('section', 'processes');
     private readonly processes = new Map<number, TrackedProcess>();
-    private rows: ProcessRow[] = [];
-    private view: ViewState = { sort: 'cpu', descending: true, tree: false, kernelThreads: false };
+    private rows: ListRow[] = [];
+    private view: ViewState | null = null;
     private filter = '';
-    private readonly folded = new Set<number>();
+    private readonly folded = new Set<string>();
     private cpuMode: CpuMode = 'core';
-    private cores = 1;
+    private cores: CoreSample[] = [];
     private memoryTotal = 0;
-    private selected: number | null = null;
+    private readonly ghosts = new CoreGhosts();
+    private selected: string | null = null;
     private menuTimer: number | undefined;
     private menuOpen = false;
+    private menuArmed = false;
+    private narrow = false;
 
-    private readonly count = element('span', 'dim');
+    private readonly count = element('span', 'count dim');
     private readonly search = element('input');
-    private readonly layout = segmented('Layout', [
-        ['list', 'List', 'One flat list'],
-        ['tree', 'Tree', 'Each process under its parent']
-    ], aValue => this.changeView({ tree: aValue === 'tree' }));
-    private readonly mode = segmented<CpuMode>('CPU percentage', [
-        ['core', 'Per core', '100% is one core: a process busy on 4 cores shows 400%'],
-        ['machine', 'Whole machine', '100% is all the cores together']
-    ], aValue => this.events.cpuModeChanged(aValue));
-    private readonly kernelBox = element('input');
-    private readonly kernelLabel = element('label', 'check', this.kernelBox, 'Kernel threads');
-    private readonly endButton = element('button', 'action', 'Terminate…');
-    private readonly headers = new Map<SortKey, HTMLElement>();
+    private readonly group = new Segmented<GroupKey>('Group by', [
+        ['none', 'None', 'One list'],
+        ['user', 'User', 'The processes of each user, with their total'],
+        ['core', 'Core', 'What runs on each core now; a process may be on several']
+    ], aValue => this.events.viewChanged({ group: aValue }));
+    private readonly treeButton = element('button', 'switch', 'Tree');
+    private readonly clearButton = element('button', 'switch', 'Clear ghosts');
+    private readonly head = element('div', 'table-head table-grid');
+    private readonly headers = new Map<ColumnKey, HTMLElement>();
     private readonly rowHost = element('div', 'table-rows');
     private readonly empty = element('div', 'empty dim', 'No process matches this filter.');
     private readonly pool: RowView[] = [];
@@ -121,30 +111,30 @@ export class ProcessTable {
             this.filter = this.search.value;
             this.rebuild();
         });
-        this.kernelBox.type = 'checkbox';
-        this.kernelBox.addEventListener('change', () => this.changeView({ kernelThreads: this.kernelBox.checked }));
-        this.endButton.title = 'Ask the selected process to end (Delete)';
-        this.endButton.addEventListener('click', () => this.terminateSelected());
-
-        const toolbar = element('div', 'toolbar',
-            element('h2', '', 'Processes'), this.count, this.search, this.layout.root, this.mode.root, this.kernelLabel, this.endButton);
-        const head = element('div', 'table-head table-grid');
+        this.treeButton.title = 'Each process under its parent';
+        this.treeButton.addEventListener('click', () => this.events.viewChanged({ tree: this.view?.tree !== true }));
+        this.clearButton.title = 'Forget the processes that no longer run on the cores';
+        this.clearButton.addEventListener('click', () => {
+            this.ghosts.clear();
+            this.rebuild();
+        });
+        const toolbar = element('div', 'toolbar', this.search, this.count,
+            element('div', 'grouping', this.clearButton, element('span', 'dim', 'Group by'), this.group.root, this.treeButton));
         for (const column of COLUMNS) {
-            const button = element('button', `head-cell ${column.className}`, column.title);
-            button.addEventListener('click', () => this.sortBy(column.key));
-            this.headers.set(column.key, button);
-            head.append(button);
-            if (column.key === 'cpu') {
-                head.append(element('span', 'trend-cell'));
-            } else if (column.key === 'memory') {
-                head.append(element('span', 'head-cell share number', '%'));
+            const { sort } = column;
+            const cell = element('button', `head-cell ${column.number ? 'number' : ''} column-${column.key}`, column.title);
+            cell.disabled = sort === null;
+            if (sort) {
+                cell.addEventListener('click', () => this.sortBy(sort));
             }
+            this.headers.set(column.key, cell);
+            this.head.append(cell);
         }
         this.empty.hidden = true;
         this.rowHost.tabIndex = 0;
         this.rowHost.setAttribute('role', 'listbox');
         this.rowHost.setAttribute('aria-label', 'Processes');
-        this.root.append(element('div', 'sticky', toolbar, head), this.rowHost, this.empty);
+        this.root.append(element('div', 'sticky', toolbar, this.head), this.rowHost, this.empty);
 
         this.rowHost.addEventListener('click', aEvent => this.onClick(aEvent));
         this.rowHost.addEventListener('contextmenu', aEvent => this.onMenu(aEvent));
@@ -154,23 +144,49 @@ export class ProcessTable {
         document.addEventListener('pointerdown', closeMenu);
         document.addEventListener('keydown', closeMenu);
         window.addEventListener('scroll', () => this.render(), { passive: true });
-        window.addEventListener('resize', () => this.render());
+        window.addEventListener('resize', () => {
+            if (this.view && this.narrow !== window.innerWidth < NARROW_WIDTH) {
+                this.setView(this.view);
+            } else {
+                this.render();
+            }
+        });
     }
 
-    public initialize(aView: ViewState, aCpuMode: CpuMode): void {
-        this.view = { ...aView };
-        this.setCpuMode(aCpuMode);
+    public get hasKernelThreads(): boolean {
+        return [...this.processes.values()].some(aProcess => aProcess.info.kernel);
+    }
+
+    public setView(aView: ViewState): void {
+        if (aView.group === 'core') {
+            this.ghosts.expire(aView.ghosts === UNTIL_CLEARED ? Infinity : aView.ghosts * 1000, this.selected);
+        } else {
+            this.ghosts.reset();
+        }
+        this.view = aView;
+        this.group.set(aView.group);
+        this.treeButton.disabled = aView.group === 'core';
+        this.treeButton.setAttribute('aria-pressed', String(aView.tree && aView.group !== 'core'));
+        // In a narrow tab the name needs the room
+        this.narrow = window.innerWidth < NARROW_WIDTH;
+        // Grouped by user, the head of the group already names the user
+        const shown = COLUMNS.filter(aColumn => aColumn.optional === null
+            || (!this.narrow && aView.columns.includes(aColumn.optional) && !(aColumn.key === 'user' && aView.group === 'user')));
+        this.root.style.setProperty('--columns', shown.map(aColumn => aColumn.width).join(' '));
+        for (const column of COLUMNS) {
+            this.root.classList.toggle(`no-${column.key}`, !shown.includes(column));
+        }
         this.rebuild();
     }
 
     public setCpuMode(aMode: CpuMode): void {
         this.cpuMode = aMode;
-        this.mode.set(aMode);
         this.render();
     }
 
-    public update(aUpdate: ProcessUpdate, aCores: number, aMemoryTotal: number): void {
-        this.cores = Math.max(1, aCores);
+    /** aTime: that of the sample, on the clock of the machine. */
+    public update(aUpdate: ProcessUpdate, aTime: number, aCores: CoreSample[], aMemoryTotal: number): void {
+        this.cores = aCores;
         this.memoryTotal = aMemoryTotal;
         const infos = new Map(aUpdate.infos.map(aInfo => [aInfo.pid, aInfo]));
         const running = new Set<number>();
@@ -192,8 +208,16 @@ export class ProcessTable {
         for (const pid of this.processes.keys()) {
             if (!running.has(pid)) {
                 this.processes.delete(pid);
-                this.folded.delete(pid);
+                // Another process may get this pid: it must not start folded
+                for (const key of this.folded) {
+                    if (key.endsWith(`p${pid}`)) {
+                        this.folded.delete(key);
+                    }
+                }
             }
+        }
+        if (this.view?.group === 'core') {
+            this.ghosts.update(this.processes.values(), aTime, this.keepMs(), this.selected);
         }
         if (this.menuOpen) {
             this.render();
@@ -202,43 +226,37 @@ export class ProcessTable {
         }
     }
 
-    private changeView(aChange: Partial<ViewState>): void {
-        this.view = { ...this.view, ...aChange };
-        this.events.viewChanged(this.view);
-        this.rebuild();
+    private keepMs(): number {
+        const seconds = this.view?.ghosts ?? 0;
+        return seconds === UNTIL_CLEARED ? Infinity : seconds * 1000;
     }
 
     private sortBy(aKey: SortKey): void {
-        this.changeView({ sort: aKey, descending: aKey === this.view.sort ? !this.view.descending : defaultDescending(aKey) });
+        if (this.view) {
+            this.events.viewChanged({ sort: aKey, descending: aKey === this.view.sort ? !this.view.descending : defaultDescending(aKey) });
+        }
     }
 
     private rebuild(): void {
-        this.rows = listProcesses(this.processes.values(), { ...this.view, filter: this.filter, folded: this.folded });
-        this.layout.set(this.view.tree ? 'tree' : 'list');
-        this.kernelBox.checked = this.view.kernelThreads;
-        let threads = 0;
-        let runningCount = 0;
-        let kernelCount = 0;
-        for (const { info, usage } of this.processes.values()) {
-            threads += usage.threads;
-            runningCount += usage.state === 'R' ? 1 : 0;
-            kernelCount += info.kernel ? 1 : 0;
+        const { view } = this;
+        if (!view) {
+            return;
         }
-        // A container sees no kernel thread: nothing to offer
-        this.kernelLabel.hidden = kernelCount === 0;
-        const matching = this.rows.filter(aRow => aRow.matches).length;
-        setText(this.count, this.filter.trim() === ''
-            ? `${this.processes.size} processes, ${threads} threads, ${runningCount} running`
-            : `${matching} of ${this.processes.size} processes`);
+        this.rows = listProcesses(this.processes.values(), { ...view, filter: this.filter, folded: this.folded }, this.cores, this.ghosts.list());
+        this.clearButton.hidden = view.group !== 'core' || view.ghosts !== UNTIL_CLEARED || this.ghosts.pastCount === 0;
+        const processRows = this.rows.filter((aRow): aRow is ProcessRow => aRow.kind === 'process');
+        if (this.filter.trim() === '') {
+            setText(this.count, `${this.processes.size} processes`);
+        } else {
+            const matching = new Set(processRows.filter(aRow => aRow.matches).map(aRow => aRow.entry.info.pid)).size;
+            setText(this.count, `${matching} of ${this.processes.size}`);
+        }
+        const sorted = COLUMNS.find(aColumn => aColumn.sort === view.sort);
         for (const [key, header] of this.headers) {
-            header.dataset.sort = key !== this.view.sort ? '' : this.view.descending ? 'descending' : 'ascending';
+            header.dataset.sort = key !== sorted?.key ? '' : view.descending ? 'descending' : 'ascending';
         }
         this.empty.hidden = this.rows.length > 0 || this.processes.size === 0;
         this.rowHost.style.height = `${this.rows.length * ROW_HEIGHT}px`;
-        if (this.selected !== null && !this.processes.has(this.selected)) {
-            this.selected = null;
-        }
-        this.endButton.disabled = this.selected === null;
         this.render();
     }
 
@@ -262,76 +280,129 @@ export class ProcessTable {
     }
 
     private createRow(): RowView {
-        const cells = Object.fromEntries(COLUMNS.map(aColumn => [aColumn.key, element('span', `cell ${aColumn.className}`)])) as
-            Record<SortKey, HTMLElement>;
+        const cells = Object.fromEntries(COLUMNS.map(aColumn =>
+            [aColumn.key, element('span', `cell ${aColumn.number ? 'number' : ''} column-${aColumn.key}`)])) as Record<ColumnKey, HTMLElement>;
         const trend = element('canvas', 'trend');
-        const share = element('span', 'cell share number dim');
         const indent = element('span', 'indent');
         const toggle = element('button', 'toggle');
         toggle.tabIndex = -1;
         const name = element('span', 'name');
-        const args = element('span', 'args dim');
         const more = element('span', 'more');
+        const args = element('span', 'args dim');
+        cells.trend.append(trend);
         cells.command.append(indent, toggle, name, more, args);
-        const root = element('div', 'table-row table-grid');
+        const root = element('div', 'table-row table-grid', ...COLUMNS.map(aColumn => cells[aColumn.key]));
         root.setAttribute('role', 'option');
-        for (const column of COLUMNS) {
-            root.append(cells[column.key]);
-            if (column.key === 'cpu') {
-                root.append(element('span', 'trend-cell', trend));
-            } else if (column.key === 'memory') {
-                root.append(share);
-            }
-        }
-        return {
-            root: root, cells: cells, trend: trend, share: share, indent: indent, toggle: toggle, name: name, args: args, more: more,
-            pid: -1, context: ''
-        };
+        return { root: root, cells: cells, trend: trend, indent: indent, toggle: toggle, name: name, more: more, args: args, row: null, context: '' };
     }
 
-    private fillRow(aView: RowView, aRow: ProcessRow, aIndex: number): void {
+    private fillRow(aView: RowView, aRow: ListRow, aIndex: number): void {
+        const { root } = aView;
+        aView.row = aRow;
+        root.id = `row-${aRow.key}`;
+        root.style.transform = `translateY(${aIndex * ROW_HEIGHT}px)`;
+        root.classList.toggle('group', aRow.kind === 'group');
+        root.classList.toggle('selected', aRow.key === this.selected);
+        root.setAttribute('aria-selected', String(aRow.key === this.selected));
+        if (aRow.kind === 'group') {
+            this.fillGroup(aView, aRow);
+        } else {
+            this.fillProcess(aView, aRow);
+        }
+    }
+
+    private setContext(aView: RowView, aContext: string): void {
+        if (aContext !== aView.context) {
+            aView.context = aContext;
+            aView.root.dataset.vscodeContext = aContext;
+        }
+    }
+
+    private setToggle(aView: RowView, aDepth: number, aShown: boolean, aFoldable: boolean, aFolded: boolean): void {
+        aView.indent.style.width = `${aDepth * INDENT}px`;
+        aView.toggle.hidden = !aShown;
+        aView.toggle.style.visibility = aFoldable ? 'visible' : 'hidden';
+        aView.toggle.classList.toggle('folded', aFolded);
+        setTitle(aView.toggle, aFolded ? 'Unfold' : 'Fold');
+    }
+
+    private fillGroup(aView: RowView, aRow: GroupRow): void {
+        const { root, cells } = aView;
+        const byCore = aRow.memory === null;
+        root.classList.remove('parent-only', 'ended', 'past');
+        root.style.opacity = '';
+        this.setContext(aView, '{}');
+        this.setToggle(aView, 0, true, aRow.count + aRow.past > 0, aRow.folded);
+        setText(aView.name, aRow.title);
+        setText(aView.more, '');
+        const past = aRow.past > 0 ? `, ${aRow.past} ${aRow.past === 1 ? 'ghost' : 'ghosts'}` : '';
+        setText(aView.args, `${aRow.count} ${byCore ? 'active' : aRow.count === 1 ? 'process' : 'processes'}${past}`);
+        setTitle(cells.command, '');
+        setText(cells.cpu, formatProcessCpu(byCore ? aRow.cpu : this.shownCpu(aRow.cpu)));
+        cells.cpu.classList.remove('dim');
+        cells.cpu.style.backgroundColor = '';
+        setText(cells.memory, aRow.memory === null ? '' : formatBytes(aRow.memory));
+        setText(cells.share, aRow.memory === null ? '' : this.memoryShare(aRow.memory));
+        for (const key of ['pid', 'user', 'threads', 'state', 'time'] as const) {
+            setText(cells[key], '');
+        }
+        this.drawTrend(aView.trend, []);
+    }
+
+    private fillProcess(aView: RowView, aRow: ProcessRow): void {
         const { info } = aRow.entry;
-        const process = this.processes.get(info.pid);
+        const running = this.processes.get(info.pid);
+        // The ghost of an ended process must not take the figures of the one that got its pid
+        const process = running?.info.start === info.start ? running : undefined;
         const usage = process?.usage ?? aRow.entry.usage;
         const { root, cells } = aView;
-        aView.pid = info.pid;
-        root.id = `process-${info.pid}`;
-        root.style.transform = `translateY(${aIndex * ROW_HEIGHT}px)`;
-        root.classList.toggle('odd', aIndex % 2 === 1);
-        root.classList.toggle('selected', info.pid === this.selected);
+        const byCore = this.view?.group === 'core';
         root.classList.toggle('parent-only', !aRow.matches);
-        root.classList.toggle('ended', process === undefined);
-        root.setAttribute('aria-selected', String(info.pid === this.selected));
-        const context = JSON.stringify({ webviewSection: 'process', pid: info.pid, start: info.start });
-        if (context !== aView.context) {
-            aView.context = context;
-            root.dataset.vscodeContext = context;
-        }
+        root.classList.toggle('ended', process === undefined && aRow.age === 0);
+        root.classList.toggle('past', aRow.age > 0);
+        root.style.opacity = aRow.age > 0 && aRow.key !== this.selected ? this.ghostOpacity(aRow.age) : '';
+        this.setContext(aView, JSON.stringify({ webviewSection: 'process', pid: info.pid, start: info.start }));
+        this.setToggle(aView, aRow.depth, this.view?.tree === true && !byCore, aRow.descendants > 0, aRow.folded);
+        setText(aView.name, info.name);
+        const since = `${Math.max(1, Math.round(aRow.age / 1000))} s ago`;
+        setText(aView.more, aRow.folded ? `+${aRow.descendants}` : aRow.age === 0 ? '' : process ? since : `ended, ${since}`);
+        setText(aView.args, commandArguments(info));
+        setTitle(cells.command, info.command || info.name);
+
+        // Under a core: the share of that core. The list may be held still by the menu: elsewhere the last value is taken
+        const cpu = byCore ? aRow.cpu : usage.cpu;
+        setText(cells.cpu, formatProcessCpu(byCore ? cpu : this.shownCpu(cpu)));
+        cells.cpu.classList.toggle('dim', cpu < 0.05 || aRow.age > 0);
+        // A tint to find the busy ones without reading: light from 1%, full at one core
+        cells.cpu.style.backgroundColor = cpu < 1 || aRow.age > 0
+            ? ''
+            : `color-mix(in srgb, var(--series-1) ${Math.round(Math.min(50, 5 + cpu * 0.45))}%, transparent)`;
+        setText(cells.memory, formatBytes(usage.rss));
+        setText(cells.share, this.memoryShare(usage.rss));
         setText(cells.pid, String(info.pid));
         setText(cells.user, info.user);
         setTitle(cells.user, info.user);
-        setText(cells.cpu, formatProcessCpu(this.shownCpu(usage.cpu)));
-        cells.cpu.classList.toggle('dim', usage.cpu < 0.05);
-        setText(cells.memory, formatBytes(usage.rss));
-        setText(aView.share, this.memoryTotal > 0 ? (usage.rss * 100 / this.memoryTotal).toFixed(1) : '');
         setText(cells.threads, String(usage.threads));
         setText(cells.state, process ? STATES[usage.state] ?? usage.state : 'ended');
         cells.state.classList.toggle('dim', !NOTABLE_STATES.has(usage.state));
         setText(cells.time, formatCpuTime(usage.cpuTime));
-        aView.indent.style.width = `${aRow.depth * 16}px`;
-        aView.toggle.hidden = !this.view.tree;
-        aView.toggle.style.visibility = aRow.descendants > 0 ? 'visible' : 'hidden';
-        aView.toggle.classList.toggle('folded', aRow.folded);
-        setTitle(aView.toggle, aRow.folded ? 'Show its children' : 'Hide its children');
-        setText(aView.name, info.name);
-        setText(aView.more, aRow.folded ? `+${aRow.descendants}` : '');
-        setText(aView.args, info.command);
-        setTitle(cells.command, info.command || info.name);
-        this.drawTrend(aView.trend, process?.trend ?? []);
+        if (this.view?.columns.includes('trend')) {
+            this.drawTrend(aView.trend, process?.trend ?? []);
+        }
+    }
+
+    /** A ghost fades until it goes. Kept until cleared, it stays as it is. */
+    private ghostOpacity(aAge: number): string {
+        const keep = this.keepMs();
+        return Number.isFinite(keep) && keep > 0 ? Math.max(0.35, 0.75 - 0.4 * aAge / keep).toFixed(2) : '0.6';
+    }
+
+    private memoryShare(aBytes: number): string {
+        return this.memoryTotal > 0 ? (aBytes * 100 / this.memoryTotal).toFixed(1) : '';
     }
 
     private shownCpu(aCpu: number): number {
-        return this.cpuMode === 'machine' ? aCpu / this.cores : aCpu;
+        return this.cpuMode === 'machine' ? aCpu / Math.max(1, this.cores.length) : aCpu;
     }
 
     /** The shape of the last values; the figure next to it gives the scale. */
@@ -374,47 +445,49 @@ export class ProcessTable {
         context.globalAlpha = 1;
     }
 
-    private rowAt(aTarget: EventTarget | null): RowView | undefined {
+    private rowAt(aTarget: EventTarget | null): ListRow | null {
         const root = aTarget instanceof Element ? aTarget.closest('.table-row') : null;
-        return root ? this.pool.find(aView => aView.root === root) : undefined;
+        return root ? this.pool.find(aView => aView.root === root)?.row ?? null : null;
     }
 
     private onClick(aEvent: MouseEvent): void {
-        const view = this.rowAt(aEvent.target);
-        if (!view) {
+        const row = this.rowAt(aEvent.target);
+        if (!row) {
             return;
         }
-        if (aEvent.target instanceof Element && aEvent.target.closest('.toggle')) {
-            this.toggleFold(view.pid);
+        // The whole head of a group folds it: there is nothing else to do with it
+        if (row.kind === 'group' || (aEvent.target instanceof Element && aEvent.target.closest('.toggle'))) {
+            this.toggleFold(row.key);
             return;
         }
-        this.select(view.pid);
+        this.select(row);
     }
 
-    private toggleFold(aPid: number): void {
-        if (!this.folded.delete(aPid)) {
-            this.folded.add(aPid);
+    private toggleFold(aKey: string): void {
+        if (!this.folded.delete(aKey)) {
+            this.folded.add(aKey);
         }
         this.rebuild();
     }
 
-    private select(aPid: number): void {
-        this.selected = aPid;
-        this.endButton.disabled = false;
-        this.rowHost.setAttribute('aria-activedescendant', `process-${aPid}`);
-        const info = this.processes.get(aPid)?.info;
+    private select(aRow: ListRow): void {
+        this.selected = aRow.key;
+        this.rowHost.setAttribute('aria-activedescendant', `row-${aRow.key}`);
         // The menu key opens the menu on the list itself: it must know the row
-        this.rowHost.dataset.vscodeContext = info
-            ? JSON.stringify({ webviewSection: 'process', pid: info.pid, start: info.start })
+        this.rowHost.dataset.vscodeContext = aRow.kind === 'process'
+            ? JSON.stringify({ webviewSection: 'process', pid: aRow.entry.info.pid, start: aRow.entry.info.start })
             : '{}';
         this.render();
     }
 
     /** VS Code shows its own menu; the list holds still meanwhile. */
     private onMenu(aEvent: MouseEvent): void {
-        const view = this.rowAt(aEvent.target);
-        if (view) {
-            this.select(view.pid);
+        const row = this.rowAt(aEvent.target);
+        if (row?.kind === 'group') {
+            return;
+        }
+        if (row) {
+            this.select(row);
         }
         window.clearTimeout(this.menuTimer);
         // The events that open the menu must not count as those that follow its closing
@@ -426,8 +499,6 @@ export class ProcessTable {
         this.menuArmed = false;
     }
 
-    private menuArmed = false;
-
     private closeMenu(): void {
         if (this.menuOpen && this.menuArmed) {
             window.clearTimeout(this.menuTimer);
@@ -437,23 +508,24 @@ export class ProcessTable {
     }
 
     private onKey(aEvent: KeyboardEvent): void {
-        const index = this.rows.findIndex(aRow => aRow.entry.info.pid === this.selected);
+        const index = this.rows.findIndex(aRow => aRow.key === this.selected);
         const page = Math.max(1, Math.floor(window.innerHeight / ROW_HEIGHT) - 4);
         const moves: Record<string, number> = {
             ArrowDown: index + 1, ArrowUp: index < 0 ? 0 : index - 1, PageDown: index + page, PageUp: index - page,
             Home: 0, End: this.rows.length - 1
         };
+        const row = this.rows[index];
         if (aEvent.key in moves && this.rows.length > 0) {
             const target = Math.min(this.rows.length - 1, Math.max(0, moves[aEvent.key]));
-            this.select(this.rows[target].entry.info.pid);
+            this.select(this.rows[target]);
             this.scrollTo(target);
-        } else if ((aEvent.key === 'ArrowLeft' || aEvent.key === 'ArrowRight') && this.view.tree && index >= 0) {
-            const row = this.rows[index];
-            if (row.descendants > 0 && row.folded === (aEvent.key === 'ArrowRight')) {
-                this.toggleFold(row.entry.info.pid);
+        } else if ((aEvent.key === 'ArrowLeft' || aEvent.key === 'ArrowRight') && row) {
+            const foldable = row.kind === 'group' ? row.count + row.past > 0 : row.descendants > 0;
+            if (foldable && row.folded === (aEvent.key === 'ArrowRight')) {
+                this.toggleFold(row.key);
             }
-        } else if (aEvent.key === 'Delete') {
-            this.terminateSelected();
+        } else if (aEvent.key === 'Delete' && row?.kind === 'process') {
+            this.events.terminate(row.entry.info);
         } else {
             return;
         }
@@ -467,13 +539,6 @@ export class ProcessTable {
             window.scrollBy(0, top - sticky);
         } else if (top + ROW_HEIGHT > window.innerHeight) {
             window.scrollBy(0, top + ROW_HEIGHT - window.innerHeight);
-        }
-    }
-
-    private terminateSelected(): void {
-        const process = this.selected === null ? undefined : this.processes.get(this.selected);
-        if (process) {
-            this.events.terminate(process.info);
         }
     }
 }

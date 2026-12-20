@@ -180,6 +180,8 @@ export interface ProcessStat {
     threads: number;
     start: number;
     rssPages: number;
+    /** Core it ran on last. */
+    processor: number;
 }
 
 const PF_KTHREAD = 0x00200000;
@@ -205,7 +207,8 @@ export function parseProcessStat(aText: string): ProcessStat | null {
         ticks: Number(fields[11]) + Number(fields[12]),
         threads: Number(fields[17]),
         start: Number(fields[19]),
-        rssPages: Math.max(0, Number(fields[21]))
+        rssPages: Math.max(0, Number(fields[21])),
+        processor: Number(fields[36] ?? -1)
     };
 }
 

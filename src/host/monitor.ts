@@ -22,6 +22,7 @@ export class Monitor implements vscode.Disposable {
     public readonly onDidSample = this.sampled.event;
     private hostInfo: Promise<HostInfo> | null = null;
     private watched = false;
+    private perCore = false;
     private timer: NodeJS.Timeout | undefined;
     private reading = false;
     private disposed = false;
@@ -41,6 +42,16 @@ export class Monitor implements vscode.Disposable {
         if (aWatched !== this.watched) {
             this.watched = aWatched;
             this.restart();
+        }
+    }
+
+    /** Whether the page needs to know on which cores the processes run. */
+    public setPerCore(aPerCore: boolean): void {
+        if (aPerCore !== this.perCore) {
+            this.perCore = aPerCore;
+            if (this.watched) {
+                this.restart();
+            }
         }
     }
 
@@ -77,7 +88,7 @@ export class Monitor implements vscode.Disposable {
         try {
             const [metrics, processes] = await Promise.all([
                 this.reader.metrics(diskOptions()),
-                watched ? this.reader.processes() : null
+                watched ? this.reader.processes(this.perCore) : null
             ]);
             if (!this.disposed) {
                 pushHistory(this.history, toHistoryPoint(metrics));
